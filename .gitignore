@@ -1,0 +1,22 @@
+# Built
+build/
+.gradle/
+.kotlin/
+/app/src/androidTest/assets/
+
+# This machine's
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Signing keys never belong here (docs/RELEASING.md)
+*.jks
+*.p12
+*.keystore
+
+# Working notes stay out; the published documents are listed
+/docs/*
+!/docs/RELEASING.md
+!/docs/logo.svg
+!/docs/screenshots/

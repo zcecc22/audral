@@ -1,0 +1,123 @@
+package xyz.frentzel.audral.feature
+
+import android.app.Application
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import xyz.frentzel.audral.download.DownloadPlan
+import xyz.frentzel.audral.feature.browse.DownloadDialog
+import xyz.frentzel.audral.feature.browse.FolderContent
+import xyz.frentzel.audral.feature.browse.FolderState
+import xyz.frentzel.audral.feature.browse.OnPhone
+import xyz.frentzel.audral.feature.nav.Screen
+import xyz.frentzel.audral.feature.nav.push
+import xyz.frentzel.audral.feature.settings.ServerContent
+import xyz.frentzel.audral.feature.settings.ServerForm
+import xyz.frentzel.audral.playback.port.TrackInfo
+import xyz.frentzel.audral.source.Entry
+import xyz.frentzel.audral.source.Location
+import xyz.frentzel.audral.testing.PHONE
+import xyz.frentzel.audral.ui.design.AudralTheme
+import xyz.frentzel.audral.ui.formatBytes
+import xyz.frentzel.audral.ui.formatInfo
+import xyz.frentzel.audral.ui.formatTime
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, qualifiers = PHONE)
+class ScreensTest {
+    @get:Rule val rule = createComposeRule()
+
+    @Test
+    fun `holding selects, tapping adds, and a download gets the whole selection`() {
+        var downloaded: List<Pair<Location, Entry>>? = null
+        var opened: Location? = null
+        rule.setContent {
+            AudralTheme {
+                FolderContent(FolderState(Samples.server, Samples.artist, Samples.albums), null, { opened = it }, {}, {}, {}, {}, {}, { downloaded = it })
+            }
+        }
+        rule.onNodeWithText("2012 - Fieldwork").performTouchInput { longClick() }
+        rule.onNodeWithText("Demo.mp3").performClick()
+        rule.onNodeWithContentDescription("Download").performClick()
+        assertEquals(listOf("Lantern Choir/2012 - Fieldwork", "Lantern Choir/Demo.mp3"), downloaded!!.map { it.first.path })
+        assertNull(opened)
+        // Done selecting: a tap opens again.
+        rule.onNodeWithText("2012 - Fieldwork").performClick()
+        assertEquals("Lantern Choir/2012 - Fieldwork", opened?.path)
+    }
+
+    @Test
+    fun `without a network and without a listing, says so and offers to try again`() {
+        var tries = 0
+        rule.setContent {
+            AudralTheme { FolderContent(FolderState(Samples.server, Samples.artist, error = "No network", online = false), null, {}, {}, { tries++ }, {}, {}, {}, {}) }
+        }
+        rule.onNodeWithText("No network").assertIsDisplayed()
+        rule.onNodeWithText("Try Again").performClick()
+        assertEquals(1, tries)
+    }
+
+    @Test
+    fun `a download that doesn't fit can't be started`() {
+        val chosen = ArrayList<Boolean>()
+        rule.setContent {
+            AudralTheme { DownloadDialog(DownloadPlan(listOf(Samples.album to Samples.tracks[0]), 0, 2_000, 0, 1_000), metered = false, {}, { chosen += it }) }
+        }
+        rule.onNodeWithText("There isn't enough space.").assertIsDisplayed()
+        rule.onNodeWithText("Download").performClick()
+        assertTrue(chosen.isEmpty())
+    }
+
+    @Test
+    fun `the saved password isn't kept for another address`() {
+        var form: ServerForm? = null
+        rule.setContent { AudralTheme { ServerContent(Samples.server, null, false, {}, { form = it }, {}, {}) } }
+        rule.onNodeWithText("Test Connection").performClick()
+        assertNull("the saved one is kept", form!!.password)
+        rule.onNodeWithText("Address").performTextReplacement("https://evil.example.org/")
+        rule.onNodeWithText("Test Connection").performClick()
+        assertEquals("", form!!.password)
+        rule.onNodeWithText("Password").performTextInput("new")
+        rule.onNodeWithText("Test Connection").performClick()
+        assertEquals("new", form!!.login?.password)
+        assertEquals("•••", rule.onNodeWithText("Password").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+    }
+
+    @Test
+    fun `folders above a downloaded file count as on the phone`() {
+        val onPhone = OnPhone(Samples.rows(done = 1), 2)
+        assertEquals(setOf("Lantern Choir", "Lantern Choir/2019 - Harbour Lights"), onPhone.folders)
+        assertEquals(1, onPhone.files.size)
+        assertTrue(OnPhone(Samples.rows(done = 1), 1).files.isEmpty())
+    }
+
+    @Test
+    fun `a screen is only on the stack once`() {
+        val folder = Screen.Folder(Samples.artist)
+        val stack = emptyList<Screen>().push(folder).push(Screen.Downloads).push(Screen.Player)
+        assertEquals(listOf(folder, Screen.Downloads), stack.push(Screen.Downloads))
+    }
+
+    @Test
+    fun `figures read as people write them`() {
+        assertEquals(listOf("999 B", "1.0 kB", "4.1 MB", "31 MB", "1.0 GB"), listOf(999L, 1_000, 4_096_000, 31_415_926, 999_990_000).map(::formatBytes))
+        assertEquals(listOf("0:00", "4:31", "1:02:03"), listOf(-5L, 271_900_000, 3_723_000_000).map(::formatTime))
+        assertEquals("FLAC | 912 kbps | 44100 Hz | 24 bit | stereo", formatInfo(TrackInfo("FLAC", 44_100, 2, 24, 912_345, 1)))
+        assertEquals("MP3 | 48000 Hz | mono", formatInfo(TrackInfo("MP3", 48_000, 1, null, null, 1)))
+    }
+}

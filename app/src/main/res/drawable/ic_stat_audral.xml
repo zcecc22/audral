@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- See ic_launcher_foreground. The system tints it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="60"
+    android:viewportHeight="60">
+    <group
+        android:translateX="-26"
+        android:translateY="-24">
+        <path
+            android:fillColor="@android:color/white"
+            android:pathData="M31,60 h9 v18 h-9 z M44,44 h9 v34 h-9 z M57,30 L83,46 L57,62 Z M57,66 h9 v12 h-9 z" />
+    </group>
+</vector>

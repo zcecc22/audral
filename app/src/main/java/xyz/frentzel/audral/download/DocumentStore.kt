@@ -1,0 +1,137 @@
+package xyz.frentzel.audral.download
+
+import android.content.ContentResolver
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
+import android.system.ErrnoException
+import android.system.OsConstants
+import androidx.core.net.toUri
+import java.io.FileNotFoundException
+import java.io.FileOutputStream
+import java.io.IOException
+
+/** Downloads in a folder picked with Android's folder picker. */
+class DocumentStore(private val resolver: ContentResolver, private val tree: Uri) : DownloadStore {
+    private class Child(val id: String, val isFolder: Boolean, val size: Long)
+
+    private val root = DocumentsContract.getTreeDocumentId(tree)
+    private val folders = HashMap<String, String>()
+
+    override fun find(path: String, size: Long): String? = writing {
+        val folder = folder(path.substringBeforeLast('/', ""), create = false) ?: return@writing null
+        val child = children(folder)[safeName(path.substringAfterLast('/'))]
+        child?.takeIf { !it.isFolder && it.size == size }?.let { uri(it.id).toString() }
+    }
+
+    override fun part(path: String): DownloadStore.Part = writing {
+        val folder = folder(path.substringBeforeLast('/', ""), create = true)!!
+        val name = safeName(path.substringAfterLast('/'))
+        val id = children(folder)[name + PART]?.id ?: create(folder, "application/octet-stream", name + PART)
+        DocumentPart(folder, name, uri(id))
+    }
+
+    override fun delete(uri: String): Unit = writing {
+        try {
+            DocumentsContract.deleteDocument(resolver, uri.toUri())
+        } catch (_: FileNotFoundException) {
+            // Gone already.
+        } catch (_: IllegalArgumentException) {
+            // The same, as the phone's own provider says it.
+        }
+    }
+
+    // One at a time: two downloads into a new folder would each create it.
+    @Synchronized
+    private fun folder(path: String, create: Boolean): String? {
+        if (path.isEmpty()) return root
+        folders[path]?.let { return it }
+        val parent = folder(path.substringBeforeLast('/', ""), create) ?: return null
+        val name = safeName(path.substringAfterLast('/'))
+        val id = children(parent)[name]?.takeIf { it.isFolder }?.id
+            ?: if (create) create(parent, Document.MIME_TYPE_DIR, name) else return null
+        folders[path] = id
+        return id
+    }
+
+    private fun children(id: String): Map<String, Child> {
+        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE)
+        val cursor = resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id), columns, null, null, null) ?: throw NoFolder()
+        return cursor.use {
+            buildMap {
+                while (it.moveToNext()) put(it.getString(1).orEmpty(), Child(it.getString(0), it.getString(2) == Document.MIME_TYPE_DIR, it.getLong(3)))
+            }
+        }
+    }
+
+    private fun create(folder: String, type: String, name: String): String =
+        DocumentsContract.createDocument(resolver, uri(folder), type, name)?.let(DocumentsContract::getDocumentId) ?: throw NoFolder()
+
+    private fun uri(id: String): Uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+
+    private inner class DocumentPart(private val folder: String, private val name: String, private val uri: Uri) : DownloadStore.Part {
+        private val file: ParcelFileDescriptor = resolver.openFileDescriptor(uri, "rw") ?: throw NoFolder()
+        private val channel = FileOutputStream(file.fileDescriptor).channel
+        override var length: Long = file.statSize
+            private set
+
+        init {
+            channel.position(length)
+        }
+
+        override fun clear() {
+            channel.truncate(0)
+            channel.position(0)
+            length = 0
+        }
+
+        override fun append(bytes: ByteArray, count: Int) = writing {
+            val buffer = java.nio.ByteBuffer.wrap(bytes, 0, count)
+            while (buffer.hasRemaining()) channel.write(buffer)
+            length += count
+        }
+
+        override fun discard(): Unit = writing {
+            close()
+            DocumentsContract.deleteDocument(resolver, uri)
+        }
+
+        override fun finish(): String = writing {
+            channel.force(false)
+            close()
+            children(folder)[name]?.let { DocumentsContract.deleteDocument(resolver, uri(it.id)) }
+            (DocumentsContract.renameDocument(resolver, uri, name) ?: uri).toString()
+        }
+
+        override fun close() {
+            channel.close()
+            file.close()
+        }
+    }
+
+    private companion object {
+        const val PART = ".part"
+
+        fun <T> writing(block: () -> T): T = try {
+            block()
+        } catch (_: SecurityException) {
+            throw NoFolder()
+        } catch (_: FileNotFoundException) {
+            throw NoFolder()
+        } catch (_: IllegalArgumentException) {
+            throw NoFolder()
+        } catch (e: IOException) {
+            throw if ((e.cause as? ErrnoException)?.errno == OsConstants.ENOSPC || e.message?.contains("ENOSPC") == true) NoSpace(e) else e
+        }
+    }
+}
+
+/**
+ * [name] as Android's own storage would write it: these characters become "_" there. Doing the same
+ * first means the file is found again under the name it was given.
+ */
+internal fun safeName(name: String): String {
+    val safe = name.map { if (it in "\"*/:<>?\\|" || it.code < 0x20 || it.code == 0x7f) '_' else it }.joinToString("")
+    return if (safe.isEmpty() || safe == "." || safe == "..") "_" else safe
+}

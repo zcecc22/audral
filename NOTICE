@@ -1,0 +1,33 @@
+Audral Music Player
+Copyright (C) 2026 Vincent Frentzel
+
+Audral is developed with the help of an AI coding assistant.
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU
+General Public License version 3, as published by the Free Software Foundation. It comes with no
+warranty. See the LICENSE file.
+
+Parts of the design code and the release tools were first written by the same author for Caret SSH
+(https://github.com/zcecc22/caret, GPLv3).
+
+Compiled into the app
+---------------------
+AndroidX: Activity, Compose, Material 3, Core and what they depend on
+  https://developer.android.com/jetpack
+  Apache License, Version 2.0
+
+Kotlin standard library and kotlinx.coroutines, by JetBrains
+  https://github.com/JetBrains/kotlin, https://github.com/Kotlin/kotlinx.coroutines
+  Apache License, Version 2.0
+
+Icons
+-----
+Some of res/drawable/ic_sym_*.xml are Material Symbols by Google; the others are Audral's own.
+  https://github.com/google/material-design-icons
+  Apache License, Version 2.0
+
+Colours
+-------
+Selenized, by Jan Warchol
+  https://github.com/jan-warchol/selenized
+  MIT License

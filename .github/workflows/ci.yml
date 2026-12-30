@@ -1,0 +1,82 @@
+name: CI
+
+# Read-only, no secrets. Actions are pinned to commits; the tag each one had is in the comment.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SDK_PACKAGES: platforms;android-37.2 build-tools;37.0.0
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Invariants, and the test of what checks them
+        run: |
+          tools/test-check-invariants.sh
+          tools/check-invariants.sh
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: '21' }
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with: { cmdline-tools-version: '16111833', packages: '${{ env.SDK_PACKAGES }}' }
+      # Not v6: its cache is proprietary and has its own terms.
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+      - name: Unit tests and lint
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug
+      - name: What ships is shrunk, so build that too
+        run: ./gradlew --no-daemon assembleRelease compileDebugAndroidTestKotlin
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with: { name: gate-reports, path: app/build/reports, if-no-files-found: ignore }
+
+  # The README's promise: the same source gives the same APK, wherever it is built.
+  reproducible:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: '21' }
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with: { cmdline-tools-version: '16111833', packages: '${{ env.SDK_PACKAGES }}' }
+      - run: tools/reproduce.sh --twice
+
+  # Real decoders, a real AudioTrack, the Keystore and a transfer job: none of it exists on the JVM.
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: '21' }
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with: { cmdline-tools-version: '16111833', packages: '${{ env.SDK_PACKAGES }}' }
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+      - name: Reference encoders, and KVM for the emulator
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends flac lame
+          sudo chmod 666 /dev/kvm
+      - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: tools/device-tests.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with: { name: device-reports, path: app/build/reports, if-no-files-found: ignore }

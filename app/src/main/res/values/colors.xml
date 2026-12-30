@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Selenized Dark for what is drawn before or outside Compose: the window and the icon. Everything
+     else takes its colours from ui/design/Selenized.kt. -->
+<resources>
+    <color name="ground">#103C48</color>
+    <color name="mark">#41C7B9</color>
+</resources>
