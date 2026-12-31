@@ -102,6 +102,18 @@ class RemoteTest {
     }
 
     @Test
+    fun `a file closed the moment it is whole is kept`() {
+        val cache = cache()
+        repeat(200) { i ->
+            val small = Entry("$i", false, 50_000)
+            server.files["$i"] = TestServer.File(testBytes(50_000, i))
+            cache.open(server.http(), small.name, small).use { source -> while (!source.isComplete) Thread.onSpinWait() }
+        }
+        waitFor("the streams to end") { folder.root.listFiles()!!.none { it.name.endsWith(".partial") } }
+        assertEquals(200, folder.root.listFiles()!!.size)
+    }
+
+    @Test
     fun `a seek ahead doesn't wait for what lies between, and the gap is filled later`() {
         server.files[entry.name] = TestServer.File(bytes)
         // The first request alone would take 9 seconds.

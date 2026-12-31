@@ -201,8 +201,8 @@ internal class RemoteStream(
         try {
             while (true) {
                 val start = synchronized(lock) {
-                    if (closed) return
-                    next()
+                    // Closed or not, a whole file is kept.
+                    next().also { if (closed && it != null) return }
                 }
                 if (start == null) return onComplete()
                 try {
@@ -212,8 +212,8 @@ internal class RemoteStream(
                     }
                 } catch (e: IOException) {
                     synchronized(lock) {
-                        if (closed) return
                         connection = null
+                        if (closed) return@synchronized
                         if (moved) return@synchronized
                         val now = System.nanoTime() / 1_000_000
                         if (firstFailure == 0L) firstFailure = now
