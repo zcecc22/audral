@@ -51,9 +51,10 @@ class DownloadRunner(
     suspend fun pathOf(at: Location): String = safeName(folderOf(at.sourceId)) + "/" + at.path
 
     /**
-     * Runs until none waits. Throws [NoSpace] or [NoFolder] when no download can go on.
+     * Runs until none waits, asking for each where it goes: the user may choose another music folder
+     * meanwhile. Throws [NoSpace] or [NoFolder] when no download can go on.
      */
-    suspend fun run(store: DownloadStore) = coroutineScope {
+    suspend fun run(store: suspend () -> DownloadStore) = coroutineScope {
         repeat(AT_ONCE) {
             launch {
                 while (true) {
@@ -66,7 +67,7 @@ class DownloadRunner(
                         continue
                     }
                     try {
-                        download(row, store)
+                        download(row, store())
                     } finally {
                         // Failed ones are no longer waiting. If the user retries one, it is new.
                         taken.remove(row.location)

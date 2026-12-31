@@ -36,7 +36,8 @@ After changing a dependency, regenerate `gradle/verification-metadata.xml` (READ
   FLAC of more than 16 bits goes through `FlacFrames` and the codec: Android's extractor cuts it to 16.
   `Player` is the app's side, `PlaybackService` the system's.
 - `download/`: `DownloadManager` plans and queues, `DownloadJob` is Android's job, `DownloadRunner` fetches,
-  `DocumentStore` writes. A file is `.part` until it is whole.
+  `DocumentStore` writes. A file is `.part` until it is whole. The download list is only history: what is on the phone is
+  looked up in the music folders each time (`Library.onPhone`), as the user moves and deletes files with other apps.
 - `core/`: database (SQLite; integrity is in the schema), preferences, Keystore, network state.
 - `feature/`: a screen each, split into one that knows the container and a `...Content` that takes only state, for tests.
 - `ui/design/`: Selenized Dark. Colours only from `Selenized.kt`; figures in `MachineText`; the app's own `AlertDialog`.
@@ -44,6 +45,8 @@ After changing a dependency, regenerate `gradle/verification-metadata.xml` (READ
 ## Decided with the user
 
 Android's own decoders, not Media3. HTTPS folder pages, not WebDAV. Folders through the system picker, no storage permission.
+Downloads go only to a music folder, chosen in Settings if there are several, and over any network: no "wait for Wi-Fi".
+A tap queues a track after the current one. No Wi-Fi lock.
 Not in version 1: playlists, ReplayGain, cue sheets, bit-perfect USB output. The user's music is FLAC and MP3.
 
 ## Open checks

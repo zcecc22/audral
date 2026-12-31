@@ -15,15 +15,18 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import xyz.frentzel.audral.core.crypto.PasswordVault
 import xyz.frentzel.audral.core.db.AudralDatabase
 import xyz.frentzel.audral.core.net.NetworkState
-import xyz.frentzel.audral.download.DownloadRow
-import xyz.frentzel.audral.download.DownloadState
-import xyz.frentzel.audral.download.safeName
+import xyz.frentzel.audral.core.prefs.Prefs
+import xyz.frentzel.audral.download.Copy
+import xyz.frentzel.audral.download.DocumentStore
+import xyz.frentzel.audral.download.OnPhone
 
 /**
  * Every source, and which copy of a file to use: the downloaded one if there is one, online too. Keeps
@@ -35,8 +38,10 @@ class Library(
     private val resolver: ContentResolver,
     private val cache: StreamCache,
     private val network: () -> NetworkState,
+    private val prefs: Prefs,
 ) {
     private val opened = ConcurrentHashMap<Long, MusicSource>()
+    private val adopting = Mutex()
 
     val sources: Flow<List<Source>> = database.sources.observeAll()
 
@@ -78,48 +83,69 @@ class Library(
     @Throws(IOException::class)
     fun open(at: Location, entry: Entry): ByteSource = runBlocking {
         // Before the server is thought of: this needs neither its password nor a network.
-        openDownloaded(at)?.let { return@runBlocking it }
+        openDownloaded(at, entry)?.let { return@runBlocking it }
         val (source, reader) = source(at.sourceId)
         if (reader is RemoteSource) reader.kept(at.path, entry)?.let { return@runBlocking it }
         requireNetwork(source)
         reader.open(at.path, entry)
     }
 
-    private suspend fun openDownloaded(at: Location): ByteSource? {
-        val row = database.downloads.get(at)?.takeIf { it.state == DownloadState.DONE } ?: return null
+    private suspend fun openDownloaded(at: Location, entry: Entry): ByteSource? {
+        if (database.sources.get(at.sourceId)?.kind != SourceKind.SERVER) return null
+        val copy = onPhone(at.parent).find(entry) ?: return null
         return try {
-            LocalByteSource.open(resolver, checkNotNull(row.documentUri).toUri())
-        } catch (_: SourceException.NotFound) {
-            // Deleted with another app: it is no longer downloaded.
-            database.downloads.remove(listOf(row.id))
-            null
+            LocalByteSource.open(resolver, copy.uri.toUri())
         } catch (_: SourceException) {
-            null // The SD card is out, or access to the folder was withdrawn: the server still has it.
+            null // Deleted this very moment, or the SD card is out: the server still has it.
         }
     }
 
-    /** Which of these downloads were deleted with another app. They are no longer downloaded. */
-    suspend fun forgetDeleted(rows: List<DownloadRow>): Set<Long> = withContext(Dispatchers.IO) {
-        val gone = rows.filter { row ->
-            try {
-                LocalByteSource.open(resolver, checkNotNull(row.documentUri).toUri()).close()
-                false
-            } catch (_: SourceException.NotFound) {
-                true
-            } catch (_: SourceException) {
-                false
+    /** The phone's music folders, the one downloads go to first. */
+    suspend fun musicFolders(): List<Source> {
+        adopting.withLock {
+            prefs.oldDownloadFolder?.let { old ->
+                // Only a music folder can take downloads, and only the user adds those.
+                if (sources.first().any { it.kind == SourceKind.LOCAL && it.root == old }) prefs.setDefaultFolder(old)
+                prefs.oldDownloadFolder = null
             }
-        }.map { it.id }.toSet()
-        if (gone.isNotEmpty()) database.downloads.remove(gone)
-        gone
+        }
+        return musicFolders(sources.first(), prefs.defaultFolder.value)
     }
 
-    /** The folder a server's downloads go to. Of two servers with one name, the later has its number added. */
-    suspend fun folderOf(sourceId: Long): String {
-        val servers = sources.first().filter { it.kind == SourceKind.SERVER }
-        val name = safeName(servers.find { it.id == sourceId }?.name ?: "Server")
-        return if (servers.any { it.id < sourceId && safeName(it.name).equals(name, ignoreCase = true) }) "$name ($sourceId)" else name
+    /** Whether Android lets Audral write to [folder]. Those added up to 0.1.5 can only be read. */
+    fun canWrite(folder: Source): Boolean = resolver.persistedUriPermissions.any { it.isWritePermission && it.uri == folder.root.toUri() }
+
+    /** The music folders as places for downloads, the default first. New ones each time: they remember folders. */
+    suspend fun stores(): List<DocumentStore> = musicFolders().map { DocumentStore(resolver, it.root.toUri()) }
+
+    /** What is on the phone of a server's folder [at], whichever music folder has it. */
+    suspend fun onPhone(at: Location): OnPhone = onPhone(stores(), folderOf(at.sourceId), at)
+
+    /** Those of a server's [files] that are on the phone. */
+    suspend fun onPhone(files: List<Pair<Location, Entry>>): Map<Location, Copy> {
+        val stores = stores()
+        return buildMap {
+            for ((parent, children) in files.groupBy { it.first.parent }) {
+                val here = onPhone(stores, folderOf(parent.sourceId), parent)
+                for ((at, entry) in children) here.find(entry)?.let { put(at, it) }
+            }
+        }
     }
+
+    private suspend fun onPhone(stores: List<DocumentStore>, folder: String, at: Location): OnPhone = withContext(Dispatchers.IO) {
+        val path = if (at.isRoot) folder else "$folder/${at.path}"
+        val found = stores.map { store ->
+            try {
+                store.list(path).copies
+            } catch (_: IOException) {
+                emptyMap() // Out of reach, like an SD card taken out.
+            }
+        }
+        OnPhone(buildMap { found.asReversed().forEach(::putAll) })
+    }
+
+    /** The folder a server's downloads go to, inside a music folder. */
+    suspend fun folderOf(sourceId: Long): String = database.sources.folder(sourceId) ?: "Server"
 
     private fun requireNetwork(source: Source) {
         if (source.kind == SourceKind.SERVER && network() == NetworkState.OFFLINE) throw SourceException.Offline()
@@ -172,9 +198,9 @@ class Library(
         database.sources.delete(source.id)
         opened.remove(source.id)
         if (source.kind == SourceKind.SERVER) return
-        // Not if it is the download folder too: that one is also written to.
-        val held = resolver.persistedUriPermissions.find { it.uri == source.root.toUri() }
-        if (held != null && !held.isWritePermission) resolver.releasePersistableUriPermission(held.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val held = resolver.persistedUriPermissions.find { it.uri == source.root.toUri() } ?: return
+        val access = if (held.isWritePermission) Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION else Intent.FLAG_GRANT_READ_URI_PERMISSION
+        resolver.releasePersistableUriPermission(held.uri, access)
     }
 
     /** Lists the root of a server not saved yet, to see that its address and login work. */
@@ -191,3 +217,7 @@ class Library(
         const val MAX_DEPTH = 32
     }
 }
+
+/** The music folders among [sources]: first the one downloads go to, which is [default] or else the first. */
+fun musicFolders(sources: List<Source>, default: String?): List<Source> =
+    sources.filter { it.kind == SourceKind.LOCAL }.sortedByDescending { it.root == default }

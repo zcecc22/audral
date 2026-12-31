@@ -43,7 +43,7 @@ class DownloadJob : JobService() {
                 }
             }
             try {
-                downloads.runner.run(downloads.store() ?: throw NoFolder())
+                downloads.runner.run { downloads.store() ?: throw NoFolder() }
             } catch (e: IOException) {
                 downloads.pause(e.message)
             }

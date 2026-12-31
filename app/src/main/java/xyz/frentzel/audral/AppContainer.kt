@@ -6,6 +6,7 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import xyz.frentzel.audral.core.crypto.KeystorePasswordVault
 import xyz.frentzel.audral.core.db.AudralDatabase
 import xyz.frentzel.audral.core.net.Connectivity
@@ -25,10 +26,12 @@ class AppContainer(context: Context) {
     val database = AudralDatabase(context)
     val prefs = Prefs(context)
     val connectivity = Connectivity(context)
+    /** Counts how often Audral came on screen: files may have changed meanwhile. */
+    val returns = MutableStateFlow(0)
     val library by lazy {
         Library(
             database, KeystorePasswordVault(), context.contentResolver,
-            StreamCache(File(context.cacheDir, "streams")), connectivity.state::value,
+            StreamCache(File(context.cacheDir, "streams")), connectivity.state::value, prefs,
         )
     }
     val downloads by lazy {

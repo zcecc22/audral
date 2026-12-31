@@ -6,11 +6,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -27,18 +32,22 @@ import xyz.frentzel.audral.download.DownloadPlan
 import xyz.frentzel.audral.feature.browse.DownloadDialog
 import xyz.frentzel.audral.feature.browse.FolderContent
 import xyz.frentzel.audral.feature.browse.FolderState
-import xyz.frentzel.audral.feature.browse.OnPhone
+import xyz.frentzel.audral.feature.downloads.DownloadsContent
+import xyz.frentzel.audral.feature.downloads.DownloadsState
 import xyz.frentzel.audral.feature.nav.Screen
 import xyz.frentzel.audral.feature.nav.push
 import xyz.frentzel.audral.feature.player.PlayerContent
 import xyz.frentzel.audral.feature.settings.ServerContent
 import xyz.frentzel.audral.feature.settings.ServerForm
+import xyz.frentzel.audral.feature.settings.SettingsContent
 import xyz.frentzel.audral.playback.PlayQueue
 import xyz.frentzel.audral.playback.PlayerState
 import xyz.frentzel.audral.playback.QueueItem
 import xyz.frentzel.audral.playback.port.TrackInfo
 import xyz.frentzel.audral.source.Entry
 import xyz.frentzel.audral.source.Location
+import xyz.frentzel.audral.source.Source
+import xyz.frentzel.audral.source.SourceKind
 import xyz.frentzel.audral.testing.PHONE
 import xyz.frentzel.audral.ui.design.AudralTheme
 import xyz.frentzel.audral.ui.formatBytes
@@ -138,11 +147,43 @@ class ScreensTest {
     }
 
     @Test
-    fun `folders above a downloaded file count as on the phone`() {
-        val onPhone = OnPhone(Samples.rows(done = 1), 2)
-        assertEquals(setOf("Lantern Choir", "Lantern Choir/2019 - Harbour Lights"), onPhone.folders)
-        assertEquals(1, onPhone.files.size)
-        assertTrue(OnPhone(Samples.rows(done = 1), 1).files.isEmpty())
+    fun `each download shows how it is doing, and what can be done about it`() {
+        val calls = ArrayList<String>()
+        // 2 done, 1 failed, 7 waiting, one of them under way.
+        var rows by mutableStateOf(Samples.rows(done = 2, failed = 1))
+        rule.setContent {
+            AudralTheme {
+                DownloadsContent(DownloadsState(rows, mapOf(5L to 21_000_000L)), {}, {}, {}, { calls += "retry ${it?.id}" }, { calls += "remove ${it.id}" }, { calls += "clear" })
+            }
+        }
+        rule.onNodeWithText("21 MB of 37 MB").assertIsDisplayed()
+        rule.onNodeWithText("Retry All").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Retry").performClick()
+        rule.onAllNodesWithContentDescription("Cancel").onFirst().performClick()
+        rule.onNodeWithText("Clear List").performClick()
+        assertEquals(listOf("retry 3", "remove 5", "clear"), calls)
+        calls.clear()
+        rows = Samples.rows(done = 0, failed = 2)
+        rule.onNodeWithText("Clear List").assertDoesNotExist()
+        rule.onNodeWithText("Retry All").performClick()
+        rows = Samples.rows(done = 1).take(1)
+        rule.onNodeWithText("Done, 24 MB").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Remove from list").performClick()
+        assertEquals(listOf("retry null", "remove 1"), calls)
+    }
+
+    @Test
+    fun `the folder for downloads is chosen among the music folders, if there are several`() {
+        val card = Source(3, SourceKind.LOCAL, "Card", "content://card")
+        var chosen: Source? = null
+        var sources by mutableStateOf(Samples.sources)
+        rule.setContent { AudralTheme { SettingsContent(sources, Samples.phone, {}, {}, {}, { chosen = it }, {}) } }
+        rule.onNodeWithText("Download to", ignoreCase = true).assertDoesNotExist()
+        sources = Samples.sources + card
+        rule.onNodeWithText("Download to", ignoreCase = true).assertExists()
+        rule.onAllNodesWithText(Samples.phone.name)[1].assertIsSelected()
+        rule.onAllNodesWithText("Card")[1].performScrollTo().performClick()
+        assertEquals(card, chosen)
     }
 
     @Test

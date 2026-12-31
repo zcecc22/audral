@@ -59,7 +59,7 @@ class DownloadRunnerTest {
 
     private fun entry(path: String, size: Int) = Location(source, path) to Entry(path.substringAfterLast('/'), false, size.toLong(), modified)
     private fun enqueue(path: String, size: Int = 300_000) = runBlocking { downloads.enqueue(listOf(entry(path, size))) }
-    private fun run() = runBlocking { withTimeout(20_000) { runner.run(store) } }
+    private fun run() = runBlocking { withTimeout(20_000) { runner.run { store } } }
     private fun row(path: String) = runBlocking { downloads.get(Location(source, path)) }
     private fun file(path: String) = File(folder.root, "My_ Server/$path")
 
@@ -95,6 +95,16 @@ class DownloadRunnerTest {
     }
 
     @Test
+    fun `those still waiting go to the music folder chosen meanwhile`() {
+        val files = (1..4).map { "$it.flac" }.associateWith { serve(it) }
+        files.keys.forEach { enqueue(it) }
+        val other = FileStore(folder.newFolder("Card"))
+        runBlocking { withTimeout(20_000) { runner.run { if (row("1.flac")?.state == DownloadState.DONE) other else store } } }
+        assertTrue(file("1.flac").exists())
+        assertArrayEquals(files["4.flac"], File(folder.root, "Card/My_ Server/4.flac").readBytes())
+    }
+
+    @Test
     fun `resumes also when the listing's date isn't the server's to the second`() {
         // nginx lists minutes.
         val bytes = serve("a.flac", 2_000_000)
@@ -115,7 +125,7 @@ class DownloadRunnerTest {
         val held = CountDownLatch(1)
         server.beforeChunk = { _, sent -> if (sent > 500_000) held.await() }
         runBlocking {
-            val job = launch(Dispatchers.Default) { runner.run(store) }
+            val job = launch(Dispatchers.Default) { runner.run { store } }
             waitFor("half of it") { (runner.progress.value.values.firstOrNull() ?: 0) > 400_000 }
             // Lets the JVM's read return; Android's returns by itself when the connection is cut.
             launch(Dispatchers.Default) { kotlinx.coroutines.delay(50); held.countDown() }
@@ -146,7 +156,7 @@ class DownloadRunnerTest {
         server.beforeChunk = { _, sent -> if (sent > 80_000) server.failWith = 503 }
         val slow = DownloadRunner(downloads, { server.http() }, { "My: Server" }, retryPauseMs = 5_000)
         runBlocking {
-            val job = launch(Dispatchers.Default) { slow.run(store) }
+            val job = launch(Dispatchers.Default) { slow.run { store } }
             waitFor("some of it") { server.failWith != null && (slow.progress.value.values.firstOrNull() ?: 0) > 0 }
             kotlinx.coroutines.delay(100)
             job.cancelAndJoin()
@@ -177,7 +187,7 @@ class DownloadRunnerTest {
         val go = CountDownLatch(1)
         server.beforeChunk = { _, sent -> if (sent > 100_000 && server.requests.size == 1) go.await() else Thread.sleep(1) }
         runBlocking {
-            val job = launch(Dispatchers.Default) { runner.run(store) }
+            val job = launch(Dispatchers.Default) { runner.run { store } }
             waitFor("some of it") { runner.progress.value.isNotEmpty() }
             downloads.remove(listOf(row("a.flac")!!.id))
             enqueue("a.flac", 2_000_000)
@@ -201,7 +211,7 @@ class DownloadRunnerTest {
         server.beforeChunk = { _, sent -> if (sent > 100_000) go.await() }
         val replaced = testBytes(300_000, 9)
         runBlocking {
-            val job = launch(Dispatchers.Default) { runner.run(store) }
+            val job = launch(Dispatchers.Default) { runner.run { store } }
             waitFor("some of it") { runner.progress.value.isNotEmpty() }
             server.files["a.flac"] = TestServer.File(replaced, "Tue, 02 Jan 2024 12:00:00 GMT")
             downloads.enqueue(listOf(Location(source, "a.flac") to Entry("a.flac", false, 300_000, modified + 86_400_000)))
@@ -238,7 +248,7 @@ class DownloadRunnerTest {
         serve("a.flac")
         enqueue("a.flac")
         runBlocking {
-            val job = launch(Dispatchers.Default) { runner.run(store) }
+            val job = launch(Dispatchers.Default) { runner.run { store } }
             waitFor("the first") { server.requests.isNotEmpty() }
             kotlinx.coroutines.delay(200)
             for (i in 1..4) serve("$i.flac").also { enqueue("$i.flac") }
@@ -295,7 +305,7 @@ class DownloadRunnerTest {
         enqueue("a.flac")
         server.close()
         runBlocking {
-            val job = launch(Dispatchers.Default) { runner.run(store) }
+            val job = launch(Dispatchers.Default) { runner.run { store } }
             kotlinx.coroutines.delay(500)
             assertTrue(job.isActive)
             job.cancelAndJoin()
@@ -331,7 +341,7 @@ class DownloadRunnerTest {
         val gone = CountDownLatch(1)
         server.beforeChunk = { _, sent -> if (sent > 100_000) gone.await() }
         runBlocking {
-            val job = launch(Dispatchers.Default) { runner.run(store) }
+            val job = launch(Dispatchers.Default) { runner.run { store } }
             waitFor("some of it") { runner.progress.value.isNotEmpty() }
             downloads.remove(listOf(row("a.flac")!!.id))
             gone.countDown()
@@ -349,7 +359,7 @@ class DownloadRunnerTest {
         assertEquals(1, store.parts("My_ Server/a.flac").size)
         server.close()
         runBlocking {
-            val job = launch(Dispatchers.Default) { runner.run(store) }
+            val job = launch(Dispatchers.Default) { runner.run { store } }
             kotlinx.coroutines.delay(100)
             downloads.remove(listOf(row("a.flac")!!.id))
             withTimeout(10_000) { job.join() }

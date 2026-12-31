@@ -1,7 +1,10 @@
 package xyz.frentzel.audral.feature
 
+import xyz.frentzel.audral.download.Copy
 import xyz.frentzel.audral.download.DownloadRow
 import xyz.frentzel.audral.download.DownloadState
+import xyz.frentzel.audral.download.OnPhone
+import xyz.frentzel.audral.download.key
 import xyz.frentzel.audral.playback.NowPlaying
 import xyz.frentzel.audral.playback.PlayQueue
 import xyz.frentzel.audral.playback.PlayerState
@@ -43,4 +46,7 @@ object Samples {
             "Not found: it may have been moved or deleted".takeIf { state == DownloadState.FAILED },
         )
     }
+
+    /** As if these were in the music folder. */
+    fun onPhone(entries: List<Entry>) = OnPhone(entries.associate { key(it.name) to Copy("uri", it.isFolder, it.size ?: 0) })
 }

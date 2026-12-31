@@ -84,18 +84,21 @@ class AudralDatabaseTest {
     }
 
     @Test
-    fun `databases of 0_1_2 and 0_1_3 keep everything`() = runBlocking {
+    fun `databases of every version before keep everything`() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
-        for (version in 1..2) {
+        for (version in 1..3) {
             context.deleteDatabase("old.db")
             context.openOrCreateDatabase("old.db", 0, null).use { old ->
                 AudralDatabase.SCHEMA.forEach(old::execSQL)
+                old.execSQL("ALTER TABLE downloads DROP COLUMN cleared")
+                old.execSQL("ALTER TABLE sources DROP COLUMN folder")
                 if (version == 2) old.execSQL("ALTER TABLE downloads ADD COLUMN on_metered INTEGER NOT NULL DEFAULT 0")
-                old.execSQL("INSERT INTO sources (id, kind, name, root) VALUES (1, 'SERVER', 'Home', 'https://a.org/')")
+                old.execSQL("INSERT INTO sources (id, kind, name, root) VALUES (1, 'SERVER', 'Ho:me', 'https://a.org/'), (4, 'SERVER', 'ho:me', 'https://b.org/'), (5, 'LOCAL', 'Music', 'content://m')")
                 old.execSQL("INSERT INTO downloads (source_id, path, size) VALUES (1, 'a.flac', 10)")
                 old.version = version
             }
             val upgraded = AudralDatabase(context, "old.db")
+            assertEquals(listOf("Ho_me", "ho_me (4)", null), listOf(1L, 4L, 5L).map { upgraded.sources.folder(it) })
             val row = upgraded.downloads.waiting(9).single()
             assertEquals(10L, row.size)
             upgraded.downloads.setDone(row.id, "content://a")
@@ -105,6 +108,24 @@ class AudralDatabaseTest {
             assertFalse("on_metered" in columns)
             upgraded.close()
         }
+    }
+
+    @Test
+    fun `one download can be cleared or retried without the others`() = runBlocking {
+        val id = add()
+        val downloads = database.downloads
+        downloads.enqueue(listOf("a", "b", "c", "d").map { Location(id, it) to file })
+        val (a, b, c, d) = downloads.waiting(9)
+        for (row in listOf(a, b)) downloads.setDone(row.id, "uri")
+        for (row in listOf(c, d)) downloads.setFailed(row.id, "no")
+        // Only a done one leaves the list this way.
+        for (row in listOf(a, c)) downloads.clearDone(row.id)
+        assertEquals(listOf("b", "c", "d"), downloads.observeAll().first().map { it.location.path })
+        downloads.retryFailed(d.id)
+        assertEquals(listOf("d"), downloads.waiting(9).map { it.location.path })
+        // Queued again, a cleared one is back.
+        downloads.enqueue(listOf(a.location to file.copy(modified = 99)))
+        assertEquals(listOf("a", "b", "c", "d"), downloads.observeAll().first().map { it.location.path })
     }
 
     @Test

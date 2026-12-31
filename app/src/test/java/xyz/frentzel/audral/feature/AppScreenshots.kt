@@ -14,11 +14,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import xyz.frentzel.audral.download.DownloadPlan
-import xyz.frentzel.audral.download.DownloadRow
 import xyz.frentzel.audral.feature.browse.DownloadDialog
 import xyz.frentzel.audral.feature.browse.FolderContent
 import xyz.frentzel.audral.feature.browse.FolderState
-import xyz.frentzel.audral.feature.browse.OnPhone
 import xyz.frentzel.audral.feature.browse.SourcesContent
 import xyz.frentzel.audral.feature.downloads.DownloadsContent
 import xyz.frentzel.audral.feature.downloads.DownloadsState
@@ -47,9 +45,9 @@ class AppScreenshots {
     }
 
     @Composable
-    private fun Folder(at: Location, entries: List<xyz.frentzel.audral.source.Entry>, rows: List<DownloadRow>, online: Boolean, selected: Set<String> = emptySet()) =
+    private fun Folder(at: Location, entries: List<xyz.frentzel.audral.source.Entry>, here: List<xyz.frentzel.audral.source.Entry>, online: Boolean, selected: Set<String> = emptySet()) =
         FolderContent(
-            FolderState(Samples.server, at, entries, online = online, onPhone = OnPhone(rows, 2), playing = Samples.queue.current?.location),
+            FolderState(Samples.server, at, entries, online = online, onPhone = Samples.onPhone(here), playing = Samples.queue.current?.location),
             null, {}, {}, {}, {}, {}, { _, _ -> }, {}, initialSelection = selected,
         )
 
@@ -60,11 +58,11 @@ class AppScreenshots {
     fun empty() = rule.screenshot("browse-empty") { SourcesContent(emptyList(), {}, {}) }
 
     @Test
-    fun folder() = rule.screenshot("browse-folder") { WithBar { Folder(Samples.album, Samples.albumEntries, Samples.rows(done = 6), online = false) } }
+    fun folder() = rule.screenshot("browse-folder") { WithBar { Folder(Samples.album, Samples.albumEntries, Samples.tracks.take(6), online = false) } }
 
     @Test
     fun selection() = rule.screenshot("browse-selection") {
-        WithBar { Folder(Samples.artist, Samples.albums, Samples.rows(done = 6), online = true, setOf("2015 - Glass Hours", "2024 - Small Weather")) }
+        WithBar { Folder(Samples.artist, Samples.albums, Samples.albums.subList(2, 3), online = true, setOf("2015 - Glass Hours", "2024 - Small Weather")) }
     }
 
     @Test
@@ -75,14 +73,14 @@ class AppScreenshots {
     @Test
     fun downloads() = rule.screenshot("downloads") {
         val rows = Samples.rows(done = 4, failed = 1)
-        DownloadsContent(DownloadsState(rows, mapOf(6L to 21_000_000L, 7L to 4_000_000L)), {}, {}, {}, {}, {})
+        DownloadsContent(DownloadsState(rows, mapOf(6L to 21_000_000L, 7L to 4_000_000L)), {}, {}, {}, {}, {}, {})
     }
 
     @Test
     fun player() = rule.screenshot("player") { PlayerContent(Samples.playing, Samples.now, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {}, {}) }
 
     @Test
-    fun settings() = rule.screenshot("settings") { SettingsContent(Samples.sources, "Audral", {}, {}, {}, {}, {}) }
+    fun settings() = rule.screenshot("settings") { SettingsContent(Samples.sources, Samples.phone, {}, {}, {}, {}, {}) }
 
     @Test
     fun serverEditor() = rule.screenshot("server-editor") {

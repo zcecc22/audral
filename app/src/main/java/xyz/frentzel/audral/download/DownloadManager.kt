@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
@@ -16,6 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import xyz.frentzel.audral.core.db.DownloadDao
 import xyz.frentzel.audral.core.prefs.Prefs
@@ -48,25 +51,35 @@ class DownloadManager(
     val all: Flow<List<DownloadRow>> = rows.observeAll()
 
     private val stopped = MutableStateFlow<String?>(null)
+    private val choosing = Mutex()
+    private var store: Pair<String, DownloadStore>? = null
 
     /** Why the queue paused by itself, such as a full phone. */
     val notice: StateFlow<String?> = stopped
 
     suspend fun plan(selection: List<Pair<Location, Entry>>): DownloadPlan {
         val files = library.walk(selection) { isAudio(it) || isCover(it) }
-        val here = files.mapNotNull { (at, entry) ->
-            rows.get(at)?.takeIf { it.state == DownloadState.DONE && it.size == entry.size && it.modified == entry.modified }
-        }
-        val deleted = library.forgetDeleted(here)
-        val kept = here.filter { it.id !in deleted }.map { it.location }.toSet()
-        val missing = files.filter { (at, _) -> at !in kept }
+        val copies = library.onPhone(files)
+        val known = files.mapNotNull { (at, _) -> rows.get(at) }.associateBy { it.location }
+        val missing = files.filter { (at, entry) -> copies[at]?.let { isCurrent(it, entry, known[at]) } != true }
+        // Deleted with another app. Left as done, they would not be fetched again.
+        rows.remove(missing.mapNotNull { (at, _) -> known[at]?.takeIf { row -> row.state == DownloadState.DONE && at !in copies }?.id })
         return DownloadPlan(
             files = missing,
             alreadyHere = files.size - missing.size,
             bytes = missing.sumOf { it.second.size ?: 0 },
             unknownSizes = missing.count { it.second.size == null },
-            free = withContext(Dispatchers.IO) { freeSpace() },
+            free = library.musicFolders().firstOrNull()?.let { withContext(Dispatchers.IO) { freeSpace(it.root.toUri()) } },
         )
+    }
+
+    /**
+     * Whether [copy] needs no fetching. One of the same size may be another version, which only [row] can tell.
+     * One fetched in this version but of another size was edited on the phone, as its tags: that is kept.
+     */
+    private fun isCurrent(copy: Copy, entry: Entry, row: DownloadRow?): Boolean = when (row?.state) {
+        DownloadState.DONE -> row.size == entry.size && row.modified == entry.modified
+        else -> (entry.size == null || copy.size == entry.size) && row?.documentUri == null
     }
 
     suspend fun enqueue(plan: DownloadPlan) {
@@ -74,8 +87,9 @@ class DownloadManager(
         resume()
     }
 
-    suspend fun retryFailed() {
-        rows.retryFailed()
+    /** Tries all that failed again, or the one with [id]. */
+    suspend fun retryFailed(id: Long? = null) {
+        rows.retryFailed(id)
         resume()
     }
 
@@ -117,28 +131,34 @@ class DownloadManager(
 
     private fun scheduler() = context.getSystemService(JobScheduler::class.java)
 
-    /** Forgets [gone], and deletes those that were downloaded from the phone. */
+    /** Drops [gone], which are not done, and what was fetched of them. */
     suspend fun remove(gone: List<DownloadRow>) {
         rows.remove(gone.map { it.id })
-        val store = store() ?: return
+        val stores = library.stores()
         withContext(Dispatchers.IO) {
-            for (row in gone) {
+            for (row in gone) for (store in stores) {
                 try {
-                    row.documentUri?.let(store::delete)
                     // One being fetched is cleaned up by the runner, which still has it open.
-                    if (row.state != DownloadState.DONE && !runner.isFetching(row.location)) store.deletePart(runner.pathOf(row.location))
+                    if (!runner.isFetching(row.location)) store.deletePart(runner.pathOf(row.location))
                 } catch (_: IOException) {
-                    // Out of reach, like an SD card taken out. It is no longer Audral's.
+                    // Out of reach, like an SD card taken out.
                 }
             }
         }
     }
 
-    fun store(): DownloadStore? = prefs.downloadFolder.value?.let { DocumentStore(context.contentResolver, it.toUri()) }
+    /** Takes the done ones, or the one with [id], off the list. Their files stay. */
+    suspend fun clearDone(id: Long? = null) = rows.clearDone(id)
+
+    /** The music folder downloads go to. */
+    suspend fun store(): DownloadStore? = choosing.withLock {
+        val root = library.musicFolders().firstOrNull()?.root ?: return null
+        // The same one for as long as it is the same folder: two at work in a new album would each create it.
+        (store?.takeIf { it.first == root } ?: (root to DocumentStore(context.contentResolver, root.toUri()))).also { store = it }.second
+    }
 
     /** Works for the phone's own storage and cards, whose document ids start with the volume's name. */
-    private fun freeSpace(): Long? {
-        val tree = prefs.downloadFolder.value?.toUri() ?: return null
+    private fun freeSpace(tree: Uri): Long? {
         val volume = DocumentsContract.getTreeDocumentId(tree).substringBefore(':', "")
         val directory = if (volume == "primary") Environment.getExternalStorageDirectory()
         else context.getSystemService(StorageManager::class.java).storageVolumes.find { it.uuid == volume }?.directory

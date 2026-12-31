@@ -1,20 +1,8 @@
 package xyz.frentzel.audral.download
 
 import android.app.Application
-import android.content.ContentProvider
-import android.content.ContentValues
-import android.content.pm.ProviderInfo
-import android.database.Cursor
-import android.database.MatrixCursor
-import android.net.Uri
-import android.os.Bundle
-import android.os.CancellationSignal
-import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
-import android.provider.DocumentsContract.Document
-import android.provider.DocumentsProvider
 import java.io.File
-import java.io.FileNotFoundException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,82 +15,14 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import xyz.frentzel.audral.source.LocalSource
 import xyz.frentzel.audral.source.SourceException
+import xyz.frentzel.audral.testing.FilesProvider
+import xyz.frentzel.audral.testing.installFiles
 import xyz.frentzel.audral.testing.testBytes
-
-/** Plain files as Android's storage provider shows them: ids are paths, and names that differ only in case are one. */
-class FilesProvider : DocumentsProvider() {
-    companion object {
-        lateinit var root: File
-    }
-
-    /** As the phone's own provider says that it couldn't. */
-    var broken = false
-
-    /** Every write finds the phone full. */
-    var full = false
-
-    private val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
-    private fun file(id: String) = File(root, id.removePrefix("primary:")).also { if (!it.exists()) throw FileNotFoundException("Missing file for $id") }
-    private fun id(file: File) = "primary:" + file.relativeTo(root).path
-
-    override fun onCreate() = true
-
-    override fun queryRoots(projection: Array<String>?): Cursor = MatrixCursor(arrayOf("root_id"))
-    override fun queryDocument(documentId: String, projection: Array<String>?): Cursor = list(listOf(file(documentId)))
-    override fun queryChildDocuments(parentDocumentId: String, projection: Array<String>?, sortOrder: String?): Cursor =
-        list(file(parentDocumentId).listFiles()!!.toList())
-
-    private fun list(files: List<File>) = MatrixCursor(columns).apply {
-        for (f in files) addRow(arrayOf(id(f), f.name, if (f.isDirectory) Document.MIME_TYPE_DIR else "application/octet-stream", f.length(), f.lastModified()))
-    }
-
-    override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor =
-        ParcelFileDescriptor.open(if (full) File("/dev/full") else file(documentId), ParcelFileDescriptor.parseMode(mode))
-
-    override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
-        if (broken) throw IllegalStateException("Failed to touch $displayName")
-        val parent = file(parentDocumentId)
-        val taken = parent.list()!!.map { it.lowercase() }
-        val name = generateSequence(0) { it + 1 }.map { if (it == 0) displayName else "$displayName ($it)" }.first { it.lowercase() !in taken }
-        val made = File(parent, name)
-        check(if (mimeType == Document.MIME_TYPE_DIR) made.mkdir() else made.createNewFile())
-        return id(made)
-    }
-
-    override fun renameDocument(documentId: String, displayName: String): String {
-        if (broken) throw IllegalStateException("Failed to rename to $displayName")
-        val to = File(file(documentId).parentFile, displayName)
-        check(!to.exists() && file(documentId).renameTo(to))
-        return id(to)
-    }
-
-    override fun deleteDocument(documentId: String) {
-        check(file(documentId).deleteRecursively())
-    }
-
-    override fun isChildDocument(parentDocumentId: String, documentId: String) = documentId.startsWith(parentDocumentId)
-}
-
-/** Robolectric still calls the old form of a query, which the real class refuses. */
-class FilesFront : ContentProvider() {
-    lateinit var files: FilesProvider
-
-    override fun onCreate() = true
-    override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, sortOrder: String?): Cursor? =
-        files.query(uri, projection, null, null)
-    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? = files.call(method, arg, extras)
-    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? = files.openFile(uri, mode)
-    override fun getType(uri: Uri): String? = null
-    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-    override fun delete(uri: Uri, selection: String?, args: Array<String>?) = 0
-    override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
-}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -120,18 +40,8 @@ class DocumentStoreTest {
 
     @Before
     fun provider() {
-        FilesProvider.root = folder.root
+        provider = installFiles(folder.root)
         music.mkdir()
-        val info = ProviderInfo().apply {
-            authority = "test.files"
-            exported = true
-            grantUriPermissions = true
-            readPermission = android.Manifest.permission.MANAGE_DOCUMENTS
-            writePermission = readPermission
-        }
-        val files = Robolectric.buildContentProvider(FilesProvider::class.java).create(info).get()
-        Robolectric.buildContentProvider(FilesFront::class.java).create("test.files").get().files = files
-        provider = files
     }
 
     private fun DownloadStore.write(path: String, bytes: ByteArray) = part(path, V).use { part ->
@@ -226,6 +136,48 @@ class DocumentStoreTest {
         kept.writeText("mine")
         assertThrows(java.io.IOException::class.java) { store.write("a/1.flac", bytes) }
         assertTrue(kept.exists())
+    }
+
+    @Test
+    fun `a folder deleted with another app is made again, and not listed`() {
+        store.write("Home/a/1.flac", bytes)
+        val same = store
+        same.write("Home/a/2.flac", bytes)
+        assertEquals(setOf("1.flac", "2.flac"), same.list("Home/a").copies.keys)
+        File(music, "Home").deleteRecursively()
+        assertTrue(same.list("Home/a").copies.isEmpty())
+        assertNull(same.find("Home/a/1.flac", 300_000))
+        same.write("Home/a/1.flac", bytes)
+        assertArrayEquals(bytes, File(music, "Home/a/1.flac").readBytes())
+    }
+
+    @Test
+    fun `a folder deleted while a file is fetched into it costs that file one more try, no more`() {
+        val same = store
+        val part = same.part("Home/a/1.flac", V)
+        part.append(bytes, bytes.size)
+        File(music, "Home").deleteRecursively()
+        val thrown = assertThrows(java.io.IOException::class.java) { part.finish() }
+        assertFalse("$thrown would pause the whole queue", thrown is NoFolder)
+        same.deletePart("Home/a/1.flac")
+        same.write("Home/a/1.flac", bytes)
+        assertArrayEquals(bytes, File(music, "Home/a/1.flac").readBytes())
+    }
+
+    @Test
+    fun `a part with a very long name is found again`() {
+        val name = "n".repeat(246) + ".flac" // 251 bytes: with the part's own ending, too many.
+        store.part("a/$name", V).use { it.append(bytes, 1_000) }
+        store.part("a/$name", V).use { part ->
+            assertEquals(1_000, part.length)
+            part.clear()
+            part.append(bytes, bytes.size)
+            part.finish()
+        }
+        assertEquals(listOf(name), File(music, "a").list()!!.toList())
+        store.part("a/$name", V).close()
+        store.deletePart("a/$name")
+        assertEquals(listOf(name), File(music, "a").list()!!.toList())
     }
 
     @Test

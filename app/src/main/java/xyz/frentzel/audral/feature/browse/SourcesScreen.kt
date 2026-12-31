@@ -46,8 +46,8 @@ import xyz.frentzel.audral.ui.design.MachineText
 fun SourcesScreen(container: AppContainer, open: (Screen) -> Unit) {
     val sources by container.library.sources.collectAsState(null)
     val scope = rememberCoroutineScope()
-    val pick = rememberFolderPicker(write = false) { tree, name -> scope.launch { container.library.addFolder(tree, name) } }
-    SourcesContent(sources, open, addFolder = pick)
+    val pick = rememberFolderPicker { tree, name -> scope.launch { container.library.addFolder(tree, name) } }
+    SourcesContent(sources, open, addFolder = { pick(null) })
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

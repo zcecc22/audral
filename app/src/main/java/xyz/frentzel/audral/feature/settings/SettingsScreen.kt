@@ -15,28 +15,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import xyz.frentzel.audral.AppContainer
 import xyz.frentzel.audral.BuildConfig
 import xyz.frentzel.audral.R
-import xyz.frentzel.audral.feature.folderName
 import xyz.frentzel.audral.feature.nav.Screen
 import xyz.frentzel.audral.feature.rememberFolderPicker
 import xyz.frentzel.audral.source.Source
 import xyz.frentzel.audral.source.SourceKind
+import xyz.frentzel.audral.source.musicFolders
 import xyz.frentzel.audral.ui.design.AlertDialog
 import xyz.frentzel.audral.ui.design.GroupedRow
 import xyz.frentzel.audral.ui.design.GroupedSection
@@ -50,24 +47,24 @@ internal const val SOURCE_CODE = "https://github.com/zcecc22/audral"
 @Composable
 fun SettingsScreen(container: AppContainer, open: (Screen) -> Unit, back: () -> Unit) {
     val sources by container.library.sources.collectAsState(emptyList())
-    val folder by container.prefs.downloadFolder.collectAsState()
-    val resolver = LocalContext.current.contentResolver
-    val downloadName by produceState<String?>(null, folder) {
-        value = folder?.let { withContext(Dispatchers.IO) { folderName(resolver, it.toUri()) } }
-    }
-    val addFolder = rememberFolderPicker(write = false) { tree, name -> container.scope.launch { container.library.addFolder(tree, name) } }
-    val pickDownloads = rememberFolderPicker(write = true) { tree, _ -> container.prefs.setDownloadFolder(tree.toString()) }
-    SettingsContent(sources, downloadName, open, back, addFolder, pickDownloads, remove = { container.scope.launch { container.library.remove(it) } })
+    val default by container.prefs.defaultFolder.collectAsState()
+    val addFolder = rememberFolderPicker { tree, name -> container.scope.launch { container.library.addFolder(tree, name) } }
+    SettingsContent(
+        sources, musicFolders(sources, default).firstOrNull(), open, back,
+        addFolder = { addFolder(null) },
+        downloadTo = { container.prefs.setDefaultFolder(it.root) },
+        remove = { container.scope.launch { container.library.remove(it) } },
+    )
 }
 
 @Composable
 internal fun SettingsContent(
     sources: List<Source>,
-    downloadFolder: String?,
+    downloadFolder: Source?,
     open: (Screen) -> Unit,
     back: () -> Unit,
     addFolder: () -> Unit,
-    pickDownloads: () -> Unit,
+    downloadTo: (Source) -> Unit,
     remove: (Source) -> Unit,
 ) {
     var removing by remember { mutableStateOf<Source?>(null) }
@@ -76,11 +73,22 @@ internal fun SettingsContent(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             Arrangement.spacedBy(20.dp),
         ) {
-            GroupedSection(label = "Folders on this phone") {
-                for (source in sources.filter { it.kind == SourceKind.LOCAL }) GroupedRow(source.name, trailing = {
-                    IconButton({ removing = source }) { Icon(painterResource(R.drawable.ic_sym_close), "Remove ${source.name}") }
-                })
+            val folders = sources.filter { it.kind == SourceKind.LOCAL }
+            GroupedSection(label = "Music folders") {
+                for (source in folders) GroupedRow(
+                    source.name,
+                    trailing = { IconButton({ removing = source }) { Icon(painterResource(R.drawable.ic_sym_close), "Remove ${source.name}") } },
+                )
                 GroupedRow("Add Folder", titleColor = MaterialTheme.colorScheme.primary, onClick = addFolder)
+            }
+            // With one folder there is nothing to choose.
+            if (folders.size > 1) GroupedSection(label = "Download to") {
+                for (source in folders) GroupedRow(
+                    source.name,
+                    Modifier.semantics { selected = source == downloadFolder },
+                    onClick = { downloadTo(source) },
+                    trailing = if (source == downloadFolder) ({ Icon(painterResource(R.drawable.ic_sym_check), null, tint = MaterialTheme.colorScheme.primary) }) else null,
+                )
             }
             GroupedSection(label = "Servers") {
                 for (source in sources.filter { it.kind == SourceKind.SERVER }) GroupedRow(
@@ -89,9 +97,6 @@ internal fun SettingsContent(
                     trailing = { IconButton({ removing = source }) { Icon(painterResource(R.drawable.ic_sym_close), "Remove ${source.name}") } },
                 )
                 GroupedRow("Add Server", titleColor = MaterialTheme.colorScheme.primary, onClick = { open(Screen.Server(null)) })
-            }
-            GroupedSection(label = "Downloads", footer = "What you download from now on goes here. Files already downloaded stay where they are.") {
-                GroupedRow("Download folder", supporting = downloadFolder ?: "Not chosen yet", onClick = pickDownloads)
             }
             About()
         }
@@ -103,7 +108,7 @@ internal fun SettingsContent(
             text = {
                 Text(
                     if (source.kind == SourceKind.LOCAL) "Its files stay on this phone."
-                    else "Downloaded files stay in the download folder, but Audral no longer lists them. Waiting downloads are dropped.",
+                    else "Downloaded files stay in your music folder. Waiting downloads are dropped.",
                 )
             },
             confirmButton = {

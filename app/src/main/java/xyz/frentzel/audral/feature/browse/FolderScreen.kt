@@ -43,15 +43,17 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import java.io.IOException
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import xyz.frentzel.audral.AppContainer
 import xyz.frentzel.audral.R
 import xyz.frentzel.audral.core.net.NetworkState
 import xyz.frentzel.audral.download.DownloadPlan
-import xyz.frentzel.audral.download.DownloadRow
 import xyz.frentzel.audral.download.DownloadState
+import xyz.frentzel.audral.download.OnPhone
 import xyz.frentzel.audral.feature.nav.Screen
 import xyz.frentzel.audral.feature.rememberFolderPicker
 import xyz.frentzel.audral.source.Entry
@@ -65,21 +67,6 @@ import xyz.frentzel.audral.ui.design.MachineText
 import xyz.frentzel.audral.ui.design.ScreenScaffold
 import xyz.frentzel.audral.ui.formatBytes
 
-/** What is on the phone of one server: the files, and every folder above one of them. */
-class OnPhone(rows: List<DownloadRow>, sourceId: Long) {
-    val files = HashSet<String>()
-    val folders = HashSet<String>()
-
-    init {
-        for (row in rows) {
-            if (row.location.sourceId != sourceId || row.state != DownloadState.DONE) continue
-            files += row.location.path
-            var folder = row.location.path.substringBeforeLast('/', "")
-            while (folder.isNotEmpty() && folders.add(folder)) folder = folder.substringBeforeLast('/', "")
-        }
-    }
-}
-
 data class FolderState(
     val source: Source?,
     val at: Location,
@@ -88,7 +75,7 @@ data class FolderState(
     val loading: Boolean = false,
     val error: String? = null,
     val online: Boolean = true,
-    val onPhone: OnPhone = OnPhone(emptyList(), 0),
+    val onPhone: OnPhone = OnPhone(),
     val playing: Location? = null,
 )
 
@@ -100,7 +87,11 @@ fun FolderScreen(container: AppContainer, at: Location, open: (Screen) -> Unit, 
     val source = sources?.find { it.id == at.sourceId }
     val network by container.connectivity.state.collectAsState()
     val online = network != NetworkState.OFFLINE
-    val rows by container.downloads.all.collectAsState(emptyList())
+    val done by remember { container.downloads.all.map { rows -> rows.count { it.state == DownloadState.DONE } }.distinctUntilChanged() }.collectAsState(0)
+    val returns by container.returns.collectAsState()
+    var onPhone by remember { mutableStateOf(OnPhone()) }
+    // Looked up, not remembered: the files may be deleted or moved with another app.
+    LaunchedEffect(at, source?.kind, done, returns) { if (source?.kind == SourceKind.SERVER) onPhone = library.onPhone(at) }
     val playing by remember { container.player.state.map { it.queue.current?.location } }.collectAsState(null)
 
     var entries by remember { mutableStateOf<List<Entry>?>(null) }
@@ -126,10 +117,10 @@ fun FolderScreen(container: AppContainer, at: Location, open: (Screen) -> Unit, 
     var toDownload by rememberSaveable { mutableStateOf(emptyList<String>()) }
 
     /** Without a network, what isn't on the phone is left out: skipping past it would end the music early. */
-    fun playable(files: List<Pair<Location, Entry>>): List<Pair<Location, Entry>> {
+    suspend fun playable(files: List<Pair<Location, Entry>>): List<Pair<Location, Entry>> {
         if (online || source?.kind != SourceKind.SERVER) return files
-        val here = OnPhone(rows, at.sourceId).files
-        return files.filter { (location, _) -> location.path in here }
+        val here = library.onPhone(files)
+        return files.filter { (location, _) -> location in here }
     }
 
     // Nothing else on this screen shows that a tap did something. One at a time: they would queue up.
@@ -140,7 +131,7 @@ fun FolderScreen(container: AppContainer, at: Location, open: (Screen) -> Unit, 
         toast = Toast.makeText(context, text, Toast.LENGTH_SHORT).also { it.show() }
     }
 
-    fun add(files: List<Pair<Location, Entry>>, next: Boolean) {
+    suspend fun add(files: List<Pair<Location, Entry>>, next: Boolean) {
         val found = playable(files)
         val what = found.singleOrNull()?.first?.name?.substringBeforeLast('.') ?: "${found.size} tracks"
         when {
@@ -151,7 +142,7 @@ fun FolderScreen(container: AppContainer, at: Location, open: (Screen) -> Unit, 
     }
 
     /** Opens the selected folders all the way down, then hands over what was found. */
-    fun gather(what: String, selected: List<Pair<Location, Entry>>, use: (List<Pair<Location, Entry>>) -> Unit) = scope.launch {
+    fun gather(what: String, selected: List<Pair<Location, Entry>>, use: suspend (List<Pair<Location, Entry>>) -> Unit) = scope.launch {
         working = what
         try {
             use(library.walk(selected, ::isAudio))
@@ -173,23 +164,30 @@ fun FolderScreen(container: AppContainer, at: Location, open: (Screen) -> Unit, 
             working = null
         }
     }
-    val pickDownloads = rememberFolderPicker(write = true) { tree, _ ->
-        container.prefs.setDownloadFolder(tree.toString())
-        prepare()
+    val pickFolder = rememberFolderPicker { tree, name ->
+        scope.launch {
+            library.addFolder(tree, name)
+            container.prefs.setDefaultFolder(tree.toString())
+            prepare()
+        }
     }
 
     FolderContent(
-        FolderState(source, at, entries, loading, error, online, remember(rows, at.sourceId) { OnPhone(rows, at.sourceId) }, playing),
+        FolderState(source, at, entries, loading, error, online, onPhone, playing),
         working = working,
         open = { open(Screen.Folder(it)) },
         back = back,
         retry = { attempt++ },
-        play = { entry -> add(listOf(at.child(entry.name) to entry), next = true) },
+        play = { entry -> scope.launch { add(listOf(at.child(entry.name) to entry), next = true) } },
         playSelected = { gather("Opening the folders…", it) { files -> container.player.play(playable(files)) } },
         addSelected = { selected, next -> gather("Opening the folders…", selected) { files -> add(files, next) } },
         downloadSelected = {
             toDownload = it.map { (_, entry) -> entry.name }
-            if (container.prefs.downloadFolder.value == null) pickDownloads() else prepare()
+            scope.launch {
+                val folder = library.musicFolders().firstOrNull()
+                // Android has to be asked once more for one that could only be read so far.
+                if (folder != null && library.canWrite(folder)) prepare() else pickFolder(folder?.root?.toUri())
+            }
         },
     )
     plan?.let { found ->
@@ -271,7 +269,7 @@ internal fun FolderContent(
                 else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
                     items(entries.orEmpty(), key = { it.name }) { entry ->
                         val at = state.at.child(entry.name)
-                        val here = at.path in if (entry.isFolder) state.onPhone.folders else state.onPhone.files
+                        val here = entry in state.onPhone
                         EntryRow(
                             entry,
                             selected = entry.name in selected,

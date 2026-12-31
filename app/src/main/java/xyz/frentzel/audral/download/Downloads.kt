@@ -2,11 +2,15 @@ package xyz.frentzel.audral.download
 
 import java.io.Closeable
 import java.io.IOException
+import xyz.frentzel.audral.source.Entry
 import xyz.frentzel.audral.source.Location
 
 enum class DownloadState { WAITING, DONE, FAILED }
 
-/** One file to take offline, or taken. [documentUri] is where it is once DONE. */
+/**
+ * One file to take offline, or taken. [documentUri] is where it was written once DONE: the user may have
+ * deleted it since. What is on the phone, only the music folders tell (see [OnPhone]).
+ */
 data class DownloadRow(
     val id: Long,
     val location: Location,
@@ -16,6 +20,18 @@ data class DownloadRow(
     val documentUri: String?,
     val error: String?,
 )
+
+/** A file or folder in a music folder. */
+class Copy(val uri: String, val isFolder: Boolean, val size: Long)
+
+/** What a music folder has of one folder of a server, as it is there now, by [key] of the name. */
+class OnPhone(internal val copies: Map<String, Copy> = emptyMap()) {
+    fun find(entry: Entry): Copy? = copies[key(safeName(entry.name))]?.takeIf { it.isFolder == entry.isFolder }
+    operator fun contains(entry: Entry): Boolean = find(entry) != null
+}
+
+/** Android's storage doesn't tell upper case from lower: "Live" is there if "live" is. */
+internal fun key(name: String) = name.lowercase()
 
 /** Where downloaded files go. Blocking. */
 interface DownloadStore {
@@ -53,7 +69,7 @@ interface DownloadStore {
 }
 
 /** The phone is out of space. */
-class NoSpace(cause: Throwable?) : IOException("There is no space left in the download folder", cause)
+class NoSpace(cause: Throwable?) : IOException("There is no space left in the music folder", cause)
 
-/** The download folder is gone, or Android withdrew access to it. */
-class NoFolder : IOException("Audral can't write to the download folder. Choose it again in Settings")
+/** The music folder is gone, or Android withdrew access to it. */
+class NoFolder : IOException("Audral can't write to the music folder. Add it again in Settings")

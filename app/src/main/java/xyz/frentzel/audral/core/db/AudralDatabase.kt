@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import xyz.frentzel.audral.download.safeName
 
 /**
  * Sources, remembered listings, the play queue and downloads, on the platform's SQLite, in the
@@ -32,6 +33,16 @@ class AudralDatabase(context: Context, name: String? = DATABASE_NAME) :
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // Only 0.1.3 had it, for downloads that waited for Wi-Fi.
         if (oldVersion == 2) db.execSQL("ALTER TABLE downloads DROP COLUMN on_metered")
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE downloads ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE sources ADD COLUMN folder TEXT")
+            // The names their downloads went by until now.
+            val names = db.rawQuery("SELECT id, name FROM sources WHERE kind = 'SERVER' ORDER BY id", null).all { it.getLong(0) to safeName(it.getString(1)) }
+            for ((id, name) in names) {
+                val folder = if (names.any { it.first < id && it.second.equals(name, ignoreCase = true) }) "$name ($id)" else name
+                db.execSQL("UPDATE sources SET folder = ? WHERE id = ?", arrayOf<Any>(folder, id))
+            }
+        }
     }
 
     override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) =
@@ -68,7 +79,7 @@ class AudralDatabase(context: Context, name: String? = DATABASE_NAME) :
 
     companion object {
         const val DATABASE_NAME = "audral.db"
-        const val VERSION = 3
+        const val VERSION = 4
 
         internal const val SOURCES = "sources"
         internal const val LISTINGS = "listings"
@@ -84,7 +95,8 @@ class AudralDatabase(context: Context, name: String? = DATABASE_NAME) :
                 name TEXT NOT NULL,
                 root TEXT NOT NULL UNIQUE,
                 username TEXT,
-                password BLOB
+                password BLOB,
+                folder TEXT
             )
             """,
             """
@@ -116,6 +128,7 @@ class AudralDatabase(context: Context, name: String? = DATABASE_NAME) :
                 state TEXT NOT NULL DEFAULT 'WAITING' CHECK (state IN ('WAITING', 'DONE', 'FAILED')),
                 document_uri TEXT,
                 error TEXT,
+                cleared INTEGER NOT NULL DEFAULT 0,
                 UNIQUE (source_id, path),
                 CHECK (state != 'DONE' OR document_uri IS NOT NULL)
             )

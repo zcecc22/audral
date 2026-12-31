@@ -38,7 +38,11 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         // Only from the screen may a transfer be started: see DownloadManager.schedule.
-        appContainer.scope.launch { appContainer.downloads.schedule() }
+        appContainer.scope.launch {
+            appContainer.library.musicFolders()
+            appContainer.downloads.schedule()
+        }
+        appContainer.returns.value++
     }
 
     override fun onNewIntent(intent: Intent) {

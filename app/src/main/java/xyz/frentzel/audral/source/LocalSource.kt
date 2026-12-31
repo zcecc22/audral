@@ -102,3 +102,17 @@ class LocalByteSource private constructor(private val file: ParcelFileDescriptor
             LocalByteSource(reading { resolver.openFileDescriptor(uri, "r") } ?: throw SourceException.NotFound())
     }
 }
+
+/** The name of a picked folder. */
+fun folderName(resolver: ContentResolver, tree: Uri): String {
+    val id = DocumentsContract.getTreeDocumentId(tree)
+    val name = try {
+        resolver.query(
+            DocumentsContract.buildDocumentUriUsingTree(tree, id),
+            arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null,
+        )?.use { if (it.moveToFirst()) it.getString(0) else null }
+    } catch (_: RuntimeException) {
+        null // Withdrawn access, or a provider that is gone.
+    }
+    return name ?: id.substringAfterLast('/').substringAfterLast(':').ifEmpty { "Folder" }
+}

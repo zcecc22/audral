@@ -11,24 +11,42 @@ import androidx.core.net.toUri
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.Locale
 
-/** Downloads in a folder picked with Android's folder picker. */
+/** Downloads in a music folder, picked with Android's folder picker. */
 class DocumentStore(private val resolver: ContentResolver, private val tree: Uri) : DownloadStore {
     private class Child(val id: String, val isFolder: Boolean, val size: Long)
 
     private val root = DocumentsContract.getTreeDocumentId(tree)
     private val folders = HashMap<String, String>()
 
-    override fun find(path: String, size: Long): String? = writing {
-        val folder = folder(path.substringBeforeLast('/', ""), create = false) ?: return@writing null
+    /** What is in the folder [path] now; nothing if there is none. */
+    fun list(path: String): OnPhone = reaching {
+        val folder = folder(path, create = false) ?: return@reaching OnPhone()
+        OnPhone(children(folder).mapValues { (_, child) -> Copy(uri(child.id).toString(), child.isFolder, child.size) })
+    }
+
+    /** Runs [block] again without the remembered folders: one may have been deleted with another app. */
+    private fun <T> reaching(block: () -> T): T = try {
+        writing(block)
+    } catch (_: NoFolder) {
+        forget()
+        writing(block)
+    }
+
+    @Synchronized
+    private fun forget() = folders.clear()
+
+    override fun find(path: String, size: Long): String? = reaching {
+        val folder = folder(path.substringBeforeLast('/', ""), create = false) ?: return@reaching null
         val child = children(folder)[key(safeName(path.substringAfterLast('/')))]
         child?.takeIf { !it.isFolder && it.size == size }?.let { uri(it.id).toString() }
     }
 
-    override fun part(path: String, version: String): DownloadStore.Part = writing {
+    override fun part(path: String, version: String): DownloadStore.Part = reaching {
         val folder = folder(path.substringBeforeLast('/', ""), create = true)!!
         val name = safeName(path.substringAfterLast('/'))
-        val wanted = "$name.$version$PART"
+        val wanted = "${stem(name)}.$version$PART"
         val (same, others) = parts(folder, name).partition { it.first == key(wanted) }
         others.forEach { delete(uri(it.second.id)) }
         val id = same.firstOrNull()?.second?.id ?: create(folder, "application/octet-stream", wanted)
@@ -37,14 +55,14 @@ class DocumentStore(private val resolver: ContentResolver, private val tree: Uri
 
     override fun delete(uri: String): Unit = writing { delete(uri.toUri()) }
 
-    override fun deletePart(path: String): Unit = writing {
-        val folder = folder(path.substringBeforeLast('/', ""), create = false) ?: return@writing
+    override fun deletePart(path: String): Unit = reaching {
+        val folder = folder(path.substringBeforeLast('/', ""), create = false) ?: return@reaching
         parts(folder, safeName(path.substringAfterLast('/'))).forEach { delete(uri(it.second.id)) }
     }
 
     /** The unfinished files for [name], with their names. Audral 0.1.2 and before put no version in them. */
     private fun parts(folder: String, name: String): List<Pair<String, Child>> {
-        val pattern = Regex(Regex.escape(key(name)) + """(\.[0-9a-f]{8})?""" + Regex.escape(PART))
+        val pattern = Regex(Regex.escape(key(stem(name))) + """(\.[0-9a-f]{8})?""" + Regex.escape(PART))
         return children(folder).toList().filter { (key, child) -> !child.isFolder && pattern.matches(key) }
     }
 
@@ -108,16 +126,27 @@ class DocumentStore(private val resolver: ContentResolver, private val tree: Uri
             length += count
         }
 
-        override fun discard(): Unit = writing {
-            close()
-            delete(uri)
+        override fun discard() {
+            try {
+                writing {
+                    close()
+                    delete(uri)
+                }
+            } catch (_: NoFolder) {
+                // Gone along with its folder.
+            }
         }
 
-        override fun finish(): String = writing {
-            channel.force(false)
-            close()
-            children(folder)[key(name)]?.takeIf { !it.isFolder }?.let { DocumentsContract.deleteDocument(resolver, uri(it.id)) }
-            (DocumentsContract.renameDocument(resolver, uri, name) ?: uri).toString()
+        override fun finish(): String = try {
+            writing {
+                channel.force(false)
+                close()
+                children(folder)[key(name)]?.takeIf { !it.isFolder }?.let { DocumentsContract.deleteDocument(resolver, uri(it.id)) }
+                (DocumentsContract.renameDocument(resolver, uri, name) ?: uri).toString()
+            }
+        } catch (e: NoFolder) {
+            // Only this file's folder, for all that is known: the next attempt finds out if it is more.
+            throw IOException("Its folder was deleted during the download", e)
         }
 
         override fun close() {
@@ -129,8 +158,16 @@ class DocumentStore(private val resolver: ContentResolver, private val tree: Uri
     private companion object {
         const val PART = ".part"
 
-        /** Android's storage doesn't tell upper case from lower: "Live" is there if "live" is. */
-        fun key(name: String) = name.lowercase()
+        /** What a part's name begins with. Android shortens a name of more than 255 bytes, and it wouldn't be found again. */
+        fun stem(name: String): String {
+            if (name.toByteArray().size <= MAX_STEM) return name
+            var end = name.length
+            while (name.substring(0, end).toByteArray().size > MAX_STEM - 9) end = name.offsetByCodePoints(end, -1)
+            return name.substring(0, end) + "~%08x".format(Locale.ROOT, key(name).hashCode())
+        }
+
+        /** Leaves room for the version and [PART]. */
+        const val MAX_STEM = 240
 
         /** A channel's write, unlike a stream's, brings only the system's words for it. */
         fun isFull(e: IOException) = (e.cause as? ErrnoException)?.errno == OsConstants.ENOSPC ||
@@ -148,7 +185,7 @@ class DocumentStore(private val resolver: ContentResolver, private val tree: Uri
             // How the phone's own provider says that it couldn't make or rename a file.
             throw IOException("Android couldn't write the file", e)
         } catch (e: UnsupportedOperationException) {
-            throw IOException("Files can't be written to the download folder. Choose another in Settings", e)
+            throw IOException("Files can't be written to this music folder. Choose another in Settings", e)
         } catch (e: IOException) {
             throw if (isFull(e)) NoSpace(e) else e
         }

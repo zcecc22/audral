@@ -42,7 +42,7 @@ class BulkDownloadTest {
     private val container = context.appContainer
     private val power = context.getSystemService(PowerManager::class.java)
 
-    private val files = listOf("Album/01 Café #1 & 50%.mp3", "Album/02 What?.flac", "Album/03 Three.mp3", "Album/CD 2/01 Cut.flac", "Album/CD 2/02 Two.flac")
+    private val files = listOf("Album/01 Café #1 & 50%.mp3", "Album/02 What?.flac", "Album/Three.mp3", "Album/CD 2/01 Cut.flac", "Album/CD 2/02 Two.flac")
         .withIndex().associate { (i, path) -> path to ByteArray(3_000_001).also(Random(i.toLong())::nextBytes) }
     private val server = HttpsServer(files)
     private var source = 0L
@@ -57,7 +57,9 @@ class BulkDownloadTest {
         val activity = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as ComponentActivity
-        container.prefs.setDownloadFolder(pickFolder(activity).toString())
+        val folder = pickFolder(activity)
+        runBlocking { container.library.addFolder(folder, "AudralTest") }
+        container.prefs.setDefaultFolder(folder.toString())
         // Android starts such a job only for an app on screen.
         waitFor("Audral on screen") { activity.hasWindowFocus() }
         source = runBlocking { container.library.saveServer(0, "Test", server.address, null, keepPassword = false) }
@@ -71,6 +73,7 @@ class BulkDownloadTest {
         server.close()
         runBlocking {
             container.database.sources.delete(source)
+            container.library.musicFolders().find { it.name == "AudralTest" }?.let { container.library.remove(it) }
             container.downloads.resume()
         }
         shell("rm -rf $FOLDER")
@@ -102,10 +105,14 @@ class BulkDownloadTest {
             shell("find $FOLDER -type f").lines().filter { it.isNotEmpty() }.sorted(),
         )
 
+        // Deleted behind Audral's back: only that one would be fetched again.
+        shell("rm $FOLDER/Test/Album/Three.mp3")
+        assertEquals(listOf("Album/Three.mp3"), runBlocking { plan() }.files.map { it.first.path })
+
         server.close()
         shell("cmd connectivity airplane-mode enable")
         waitFor("airplane mode", 60_000) { container.connectivity.state.value == NetworkState.OFFLINE }
-        for ((path, bytes) in files) {
+        for ((path, bytes) in files - "Album/Three.mp3") {
             val read = container.library.open(Location(source, path), Entry(path.substringAfterLast('/'), false, bytes.size.toLong(), null)).use {
                 val read = ByteArray(it.size.toInt())
                 var done = 0

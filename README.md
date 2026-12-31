@@ -20,14 +20,16 @@ foobar2000: dense lists, a status line that says what is really playing, and not
 
 ## What it does
 
-- **Folders as they are.** No scan and no library: open a folder, tap a track, and the folder plays from there.
+- **Folders as they are.** No scan and no library: open a folder and tap a track to play it next,
+  or hold to take whole folders.
 - **Gapless FLAC and MP3**, 24-bit FLAC without cutting it to 16. WAV, AAC, Ogg Vorbis and Opus play
   too, as Android decodes them.
 - **Your server, over HTTPS.** Any web server that shows a folder as a page of links: `rclone serve`,
   nginx's `autoindex`, Apache's `mod_autoindex`. With a username and password if it wants one.
 - **Offline in bulk.** Hold to select folders, see how much it is and how much space is free, and
   download. It goes on with the screen off and resumes after a cut. Without a network the server's
-  folders still open, and what you downloaded plays.
+  folders still open, and what you downloaded plays. Downloads are plain files in your music folder:
+  move or delete them with any app.
 - **A queue** to reorder, repeat or shuffle, that is still there after a restart.
 
 It has no ads, accounts, analytics or trackers: see [PRIVACY.md](PRIVACY.md).

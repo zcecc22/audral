@@ -54,7 +54,7 @@ class PlayerTest {
         server.pages["a/"] = ""
         server.beforeChunk = { path, _ -> if (path == "a/") held.await() }
         server.pages["b/"] = ""
-        val library = Library(database, FakeVault(), context.contentResolver, StreamCache(File(folder.root, "cache")), { NetworkState.UNMETERED })
+        val library = Library(database, FakeVault(), context.contentResolver, StreamCache(File(folder.root, "cache")), { NetworkState.UNMETERED }, Prefs(context))
         // Nothing here plays: every track waits to be opened.
         val engine = PlaybackEngine({ held.await(); throw IOException("over") }, { throw IOException() }, { throw IOException() })
         val player = Player(context, scope, library, database.queue, Prefs(context), engine)
