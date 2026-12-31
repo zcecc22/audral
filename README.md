@@ -21,7 +21,7 @@ foobar2000: dense lists, a status line that says what is really playing, and not
 ## What it does
 
 - **Folders as they are.** No scan and no library: open a folder, tap a track, and the folder plays from there.
-- **Gapless FLAC and MP3**, 24-bit files without cutting them to 16. WAV, AAC, Ogg Vorbis and Opus play
+- **Gapless FLAC and MP3**, 24-bit FLAC without cutting it to 16. WAV, AAC, Ogg Vorbis and Opus play
   too, as Android decodes them.
 - **Your server, over HTTPS.** Any web server that shows a folder as a page of links: `rclone serve`,
   nginx's `autoindex`, Apache's `mod_autoindex`. With a username and password if it wants one.

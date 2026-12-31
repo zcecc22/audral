@@ -24,4 +24,6 @@ def write(name, first, last, width):
 write("a16", 0, CUT, 2); write("b16", CUT, TOTAL, 2); write("a24", 0, CUT, 3)
 PY
 for name in a16 b16 a24; do flac --silent --force -o "$out/$name.flac" "$work/$name.wav"; done
+# Stored rather than compressed, in the biggest frames there are.
+flac --silent --force --lax -b 16384 -l 0 --disable-fixed-subframes --no-mid-side -o "$out/a24-big.flac" "$work/a24.wav"
 for name in a16 b16; do lame --quiet -V0 "$work/$name.wav" "$out/$name.mp3"; done

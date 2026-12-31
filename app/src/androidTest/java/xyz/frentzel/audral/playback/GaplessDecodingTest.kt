@@ -43,12 +43,25 @@ class GaplessDecodingTest {
 
     /** Cut to 16 bits it would be off by up to 128 steps of 24. */
     @Test
-    fun flac24() = PlatformDecoders.open(TestAudio.source("a24.flac")).use { decoder ->
+    fun flac24() = deep("a24.flac")
+
+    /** Frames of 98 kB, three times what the codec has room for unless asked. */
+    @Test
+    fun flac24InBigFrames() = deep("a24-big.flac")
+
+    private fun deep(name: String) = PlatformDecoders.open(TestAudio.source(name)).use { decoder ->
         assertEquals(24, decoder.info.bits)
         assertTrue(decoder.format.encoding != PcmEncoding.PCM_16)
         val samples = TestAudio.left(TestAudio.readAll(decoder), decoder.format.encoding)
         assertEquals(CUT, samples.size)
         assertTone(samples, 0, 2.0 / 8_388_608)
+        for (us in listOf(1_000_000L, 0L, 2_000_000L)) {
+            decoder.seekTo(us)
+            val from = (us * TestAudio.RATE / 1_000_000).toInt()
+            val rest = TestAudio.left(TestAudio.readAll(decoder), decoder.format.encoding)
+            assertEquals(CUT - from, rest.size)
+            assertTone(rest, from, 2.0 / 8_388_608)
+        }
     }
 
     /**

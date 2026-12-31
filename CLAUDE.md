@@ -33,6 +33,7 @@ After changing a dependency, regenerate `gradle/verification-metadata.xml` (READ
   password goes with every request.
 - `playback/`: `PlaybackEngine` is one thread that never blocks; `TrackReader` decodes ahead on another. Two tracks of the
   same format go into one output, which is what makes them gapless. `port/` is what the engine sees, `platform/` is Android.
+  FLAC of more than 16 bits goes through `FlacFrames` and the codec: Android's extractor cuts it to 16.
   `Player` is the app's side, `PlaybackService` the system's.
 - `download/`: `DownloadManager` plans and queues, `DownloadJob` is Android's job, `DownloadRunner` fetches,
   `DocumentStore` writes. A file is `.part` until it is whole.
@@ -54,4 +55,3 @@ Only a real phone and server can tell:
 - [ ] Bluetooth and lock screen buttons, a phone call, pulling out headphones.
 - [ ] A long session with the screen off, on Wi-Fi and on mobile data.
 - [ ] A bulk download with the screen off, then airplane mode. No test covers `DocumentStore` or `DownloadJob`.
-- [ ] The device tests in CI: they have never run yet. MP3's encoder delay being cut exactly once rests on them.

@@ -11,7 +11,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -138,6 +140,7 @@ class DownloadRunner(
         val buffer = ByteArray(128 * 1024)
         var checked = System.nanoTime()
         while (true) {
+            currentCoroutineContext().ensureActive()
             val count = answer.body.read(buffer)
             if (count < 0) break
             part.append(buffer, count)

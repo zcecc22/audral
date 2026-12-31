@@ -8,7 +8,6 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import java.io.IOException
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import xyz.frentzel.audral.playback.port.DecoderFactory
 import xyz.frentzel.audral.playback.port.PcmEncoding
 import xyz.frentzel.audral.playback.port.PcmFormat
@@ -19,7 +18,8 @@ import xyz.frentzel.audral.source.ByteSource
 /** Android's MediaExtractor and MediaCodec. */
 val PlatformDecoders = DecoderFactory { source ->
     try {
-        PlatformDecoder(source)
+        val bits = FlacFrames.bitsOf(source)
+        if (bits != null && bits > 16) DeepFlacDecoder(source) else PlatformDecoder(source, isFlac = bits != null)
     } catch (e: Throwable) {
         source.close()
         throw e
@@ -45,12 +45,12 @@ internal class SourceAdapter(private val source: ByteSource) : MediaDataSource()
 }
 
 /**
- * Decodes the first audio track of a file. FLAC may come out of the extractor as samples already, as
+ * Decodes the first audio track of a file. FLAC of up to 16 bits comes out of the extractor as samples already, as
  * Android's FLAC extractor decodes by itself; everything else goes through a codec. LAME's note of
  * the silence an MP3 encoder adds is passed on by the extractor and cut by the codec, so joined MP3
  * tracks stay joined (checked by GaplessDecodingTest on the emulator).
  */
-private class PlatformDecoder(source: ByteSource) : TrackDecoder {
+private class PlatformDecoder(source: ByteSource, isFlac: Boolean) : TrackDecoder {
     private val adapter = SourceAdapter(source)
     private val extractor = MediaExtractor()
     private var codec: MediaCodec? = null
@@ -75,11 +75,8 @@ private class PlatformDecoder(source: ByteSource) : TrackDecoder {
                 ?: throw Unplayable("There is no audio in this file")
             extractor.selectTrack(index)
             val track = extractor.getTrackFormat(index)
-            val header = FlacHeader.read(source)
             format = pcmFormat(track, PcmEncoding.PCM_16)
             if (mime(track) != MediaFormat.MIMETYPE_AUDIO_RAW) {
-                // 16 bits is what codecs give unless asked, and would cut a 24-bit file short.
-                if ((header?.bits ?: 16) > 16) track.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT)
                 codec = MediaCodec.createDecoderByType(mime(track)).apply {
                     configure(track, null, null, 0)
                     start()
@@ -88,10 +85,10 @@ private class PlatformDecoder(source: ByteSource) : TrackDecoder {
                 first = readCodec(codec!!)
             }
             info = TrackInfo(
-                codec = header?.let { "FLAC" } ?: codecName(mime(track), format),
+                codec = if (isFlac) "FLAC" else codecName(mime(track), format),
                 sampleRate = format.sampleRate,
                 channels = format.channels,
-                bits = header?.bits ?: (format.encoding.bytes * 8).takeIf { mime(track) == MediaFormat.MIMETYPE_AUDIO_RAW },
+                bits = (format.encoding.bytes * 8).takeIf { mime(track) == MediaFormat.MIMETYPE_AUDIO_RAW },
                 bitrate = track.intOrNull(MediaFormat.KEY_BIT_RATE) ?: averageBitrate(source.size, track),
                 durationUs = track.longOrNull(MediaFormat.KEY_DURATION) ?: 0,
             )
@@ -194,8 +191,6 @@ private class PlatformDecoder(source: ByteSource) : TrackDecoder {
     }
 
     private companion object {
-        const val WAIT_US = 10_000L
-
         fun mime(format: MediaFormat) = format.getString(MediaFormat.KEY_MIME).orEmpty()
 
         fun pcmFormat(format: MediaFormat, default: PcmEncoding) = PcmFormat(
@@ -227,37 +222,112 @@ private class PlatformDecoder(source: ByteSource) : TrackDecoder {
     }
 }
 
+private const val WAIT_US = 10_000L
+
 private fun MediaFormat.intOrNull(key: String) = if (containsKey(key)) getInteger(key) else null
 private fun MediaFormat.longOrNull(key: String) = if (containsKey(key)) getLong(key) else null
 
-/** The one thing Android won't say about a FLAC file: how many bits its samples have. */
-internal class FlacHeader(val bits: Int) {
-    companion object {
-        fun read(source: ByteSource): FlacHeader? {
-            val head = ByteArray(10)
-            if (!fill(source, 0, head)) return null
-            // Some taggers put an ID3 tag in front; its size is in 7-bit bytes.
-            val start = if (head.decodeToString(0, 3) == "ID3") {
-                10L + ((head[6].toInt() and 127) shl 21 or ((head[7].toInt() and 127) shl 14) or ((head[8].toInt() and 127) shl 7) or (head[9].toInt() and 127))
-            } else 0L
-            val info = ByteArray(26)
-            if (!fill(source, start, info)) return null
-            if (info.decodeToString(0, 4) != "fLaC") return null
-            // STREAMINFO: after the magic, the block header and 10 bytes of sizes come 20 bits of sample
-            // rate, 3 of channels and 5 of bits per sample, each of the last two less one.
-            val packed = ByteBuffer.wrap(info, 18, 4).order(ByteOrder.BIG_ENDIAN).int
-            return FlacHeader((packed shr 4 and 31) + 1)
-        }
+/**
+ * FLAC of more than 16 bits. Android's extractor decodes FLAC itself, and cuts it to 16 bits for every
+ * app; its codec gives all of them, but has to be handed the frames one by one.
+ */
+private class DeepFlacDecoder(private val source: ByteSource) : TrackDecoder {
+    private val frames = FlacFrames(source)
+    private var codec = start()
+    private val bufferInfo = MediaCodec.BufferInfo()
+    private var inputEnded = false
+    private var outputEnded = false
 
-        private fun fill(source: ByteSource, position: Long, into: ByteArray): Boolean {
-            var done = 0
-            while (done < into.size) {
-                val count = source.readAt(position + done, into, done, into.size - done)
-                if (count <= 0) return false
-                done += count
-            }
-            return true
+    /** A frame the codec had no room for yet. */
+    private var pending: FlacFrames.Frame? = null
+
+    /** The place seeked to, until the frame that holds it is known. */
+    private var target: Long? = null
+
+    /** Bytes to leave out: what the frame holds before the place seeked to. */
+    private var skip = 0L
+
+    override val format = PcmFormat(frames.sampleRate, frames.channels, PcmEncoding.FLOAT)
+    override val info = TrackInfo(
+        "FLAC", frames.sampleRate, frames.channels, frames.bits,
+        bitrate = if (frames.totalSamples > 0) (source.size * 8.0 * frames.sampleRate / frames.totalSamples).toInt() else null,
+        durationUs = frames.totalSamples * 1_000_000 / frames.sampleRate,
+    )
+
+    private fun start(): MediaCodec {
+        val wanted = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_FLAC, frames.sampleRate, frames.channels).apply {
+            setByteBuffer("csd-0", ByteBuffer.wrap(frames.config))
+            setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT)
+            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, frames.maxFrameBytes)
         }
+        val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_FLAC)
+        try {
+            codec.configure(wanted, null, null, 0)
+            codec.start()
+        } catch (e: RuntimeException) {
+            codec.release()
+            throw Unplayable("This file can't be played", e)
+        }
+        return codec
+    }
+
+    override fun read(): ByteArray? {
+        while (!outputEnded) {
+            if (!inputEnded) feed()
+            val index = codec.dequeueOutputBuffer(bufferInfo, WAIT_US)
+            if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED && codec.outputFormat.intOrNull(MediaFormat.KEY_PCM_ENCODING) != AudioFormat.ENCODING_PCM_FLOAT) {
+                throw Unplayable("The phone can't decode ${frames.bits}-bit FLAC")
+            }
+            if (index < 0) continue
+            val left = minOf(skip, bufferInfo.size.toLong()).toInt()
+            skip -= left
+            val bytes = ByteArray(bufferInfo.size - left)
+            val buffer = codec.getOutputBuffer(index)!!
+            buffer.position(bufferInfo.offset + left)
+            buffer.get(bytes)
+            outputEnded = bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+            codec.releaseOutputBuffer(index, false)
+            if (bytes.isNotEmpty()) return bytes
+        }
+        return null
+    }
+
+    private fun feed() {
+        val frame = pending ?: frames.next()
+        pending = frame
+        val index = codec.dequeueInputBuffer(WAIT_US)
+        if (index < 0) return
+        if (frame == null) {
+            codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            inputEnded = true
+            return
+        }
+        target?.let { skip = (it - frame.firstSample).coerceAtLeast(0) * format.frameBytes }
+        target = null
+        val buffer = codec.getInputBuffer(index)!!
+        if (buffer.capacity() < frame.bytes.size) throw Unplayable("The phone can't decode this FLAC file: its frames are too big")
+        buffer.clear()
+        buffer.put(frame.bytes)
+        codec.queueInputBuffer(index, 0, frame.bytes.size, frame.firstSample * 1_000_000 / frames.sampleRate, 0)
+        pending = null
+    }
+
+    override fun seekTo(positionUs: Long) {
+        val sample = positionUs * frames.sampleRate / 1_000_000
+        frames.seekTo(sample)
+        target = sample
+        skip = 0
+        pending = null
+        // A new one rather than a flush, after which this codec has forgotten what it is decoding.
+        codec.release()
+        codec = start()
+        inputEnded = false
+        outputEnded = false
+    }
+
+    override fun close() {
+        codec.release()
+        source.close()
     }
 }
 
