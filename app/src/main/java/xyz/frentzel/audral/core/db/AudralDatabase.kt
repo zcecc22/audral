@@ -30,8 +30,8 @@ class AudralDatabase(context: Context, name: String? = DATABASE_NAME) :
     override fun onCreate(db: SQLiteDatabase) = SCHEMA.forEach(db::execSQL)
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // What was waiting then waits for Wi-Fi: the answer that costs nothing.
-        if (oldVersion < 2) db.execSQL("ALTER TABLE downloads ADD COLUMN on_metered INTEGER NOT NULL DEFAULT 0")
+        // Only 0.1.3 had it, for downloads that waited for Wi-Fi.
+        if (oldVersion == 2) db.execSQL("ALTER TABLE downloads DROP COLUMN on_metered")
     }
 
     override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) =
@@ -68,7 +68,7 @@ class AudralDatabase(context: Context, name: String? = DATABASE_NAME) :
 
     companion object {
         const val DATABASE_NAME = "audral.db"
-        const val VERSION = 2
+        const val VERSION = 3
 
         internal const val SOURCES = "sources"
         internal const val LISTINGS = "listings"
@@ -116,7 +116,6 @@ class AudralDatabase(context: Context, name: String? = DATABASE_NAME) :
                 state TEXT NOT NULL DEFAULT 'WAITING' CHECK (state IN ('WAITING', 'DONE', 'FAILED')),
                 document_uri TEXT,
                 error TEXT,
-                on_metered INTEGER NOT NULL DEFAULT 0,
                 UNIQUE (source_id, path),
                 CHECK (state != 'DONE' OR document_uri IS NOT NULL)
             )

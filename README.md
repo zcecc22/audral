@@ -26,8 +26,8 @@ foobar2000: dense lists, a status line that says what is really playing, and not
 - **Your server, over HTTPS.** Any web server that shows a folder as a page of links: `rclone serve`,
   nginx's `autoindex`, Apache's `mod_autoindex`. With a username and password if it wants one.
 - **Offline in bulk.** Hold to select folders, see how much it is and how much space is free, and
-  download. It goes on with the screen off, resumes after a cut, and can wait for Wi-Fi. Without a network
-  the server's folders still open, and what you downloaded plays.
+  download. It goes on with the screen off and resumes after a cut. Without a network the server's
+  folders still open, and what you downloaded plays.
 - **A queue** to reorder, repeat or shuffle, that is still there after a restart.
 
 It has no ads, accounts, analytics or trackers: see [PRIVACY.md](PRIVACY.md).

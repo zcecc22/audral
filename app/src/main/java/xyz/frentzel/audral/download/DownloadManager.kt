@@ -69,8 +69,8 @@ class DownloadManager(
         )
     }
 
-    suspend fun enqueue(plan: DownloadPlan, onMetered: Boolean) {
-        rows.enqueue(plan.files, onMetered)
+    suspend fun enqueue(plan: DownloadPlan) {
+        rows.enqueue(plan.files)
         resume()
     }
 
@@ -82,7 +82,7 @@ class DownloadManager(
     fun pause(because: String? = null) {
         stopped.value = because
         prefs.setDownloadsPaused(true)
-        JOBS.keys.forEach(scheduler()::cancel)
+        scheduler().cancel(JOB)
     }
 
     suspend fun resume() {
@@ -97,21 +97,18 @@ class DownloadManager(
      * else brings the queue back.
      */
     suspend fun schedule() {
-        scheduler().cancel(OLD_JOB)
-        if (prefs.downloadsPaused.value) return
-        for ((job, onMetered) in JOBS) if (rows.waiting(limit = 1, onMetered).isNotEmpty()) schedule(job, onMetered)
-    }
-
-    private fun schedule(job: Int, onMetered: Boolean) {
+        val scheduler = scheduler()
+        OLD_JOBS.forEach(scheduler::cancel)
+        if (prefs.downloadsPaused.value || rows.waiting(limit = 1).isEmpty()) return
+        // Scheduling it again would stop the one running.
+        if (scheduler.getPendingJob(JOB) != null) return
         val network = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .apply { if (!onMetered) addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) }
+            // There unless taken away, and then nothing would run while a VPN is on.
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
-        val scheduler = scheduler()
-        // Scheduling it again would stop the one running.
-        if (scheduler.getPendingJob(job) != null) return
         scheduler.schedule(
-            JobInfo.Builder(job, ComponentName(context, DownloadJob::class.java))
+            JobInfo.Builder(JOB, ComponentName(context, DownloadJob::class.java))
                 .setUserInitiated(true)
                 .setRequiredNetwork(network)
                 .build(),
@@ -152,14 +149,10 @@ class DownloadManager(
         }
     }
 
-    companion object {
-        /**
-         * Two jobs, by whether they may use a metered network: Android starts and stops each with the
-         * network it needs, so a file that waits for Wi-Fi isn't taken along by one that doesn't.
-         */
-        val JOBS = mapOf(2 to true, 3 to false)
+    private companion object {
+        const val JOB = 2
 
-        /** The only one, for both, up to 0.1.2. */
-        private const val OLD_JOB = 1
+        /** Those of up to 0.1.2, and of 0.1.3 for Wi-Fi only. */
+        val OLD_JOBS = listOf(1, 3)
     }
 }

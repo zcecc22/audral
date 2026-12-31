@@ -25,7 +25,7 @@ import xyz.frentzel.audral.ui.formatBytes
 /** Runs the download queue as a transfer the user asked for: Android lets it go on with the screen off, for as long as it takes. */
 class DownloadJob : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val running = HashMap<Int, Job>()
+    private var running: Job? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
         getSystemService(NotificationManager::class.java)
@@ -33,18 +33,17 @@ class DownloadJob : JobService() {
         val downloads = appContainer.downloads
         // Android ends a job of this kind that doesn't show itself at once.
         show(params, notification("Starting", null))
-        val onMetered = DownloadManager.JOBS[params.jobId] ?: false
-        val before = running[params.jobId]
-        running[params.jobId] = scope.launch {
+        val before = running
+        running = scope.launch {
             before?.cancelAndJoin()
             val shown = launch {
                 while (true) {
-                    show(params, describe(downloads.all.first().filter { it.onMetered == onMetered }, downloads.runner.progress.value))
+                    show(params, describe(downloads.all.first(), downloads.runner.progress.value))
                     delay(1_000)
                 }
             }
             try {
-                downloads.runner.run(downloads.store() ?: throw NoFolder(), onMetered)
+                downloads.runner.run(downloads.store() ?: throw NoFolder())
             } catch (e: IOException) {
                 downloads.pause(e.message)
             }
@@ -60,7 +59,7 @@ class DownloadJob : JobService() {
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        running[params.jobId]?.cancel()
+        running?.cancel()
         if (params.stopReason == JobParameters.STOP_REASON_USER) {
             appContainer.downloads.pause()
             return false
@@ -75,7 +74,7 @@ class DownloadJob : JobService() {
     }
 
     private fun show(params: JobParameters, notification: Notification) =
-        setNotification(params, NOTIFICATIONS + params.jobId, notification, JOB_END_NOTIFICATION_POLICY_REMOVE)
+        setNotification(params, NOTIFICATION, notification, JOB_END_NOTIFICATION_POLICY_REMOVE)
 
     private fun describe(rows: List<DownloadRow>, fetched: Map<Long, Long>): Notification {
         val waiting = rows.filter { it.state == DownloadState.WAITING }
@@ -101,6 +100,6 @@ class DownloadJob : JobService() {
 
     private companion object {
         const val CHANNEL = "downloads"
-        const val NOTIFICATIONS = 100
+        const val NOTIFICATION = 2
     }
 }

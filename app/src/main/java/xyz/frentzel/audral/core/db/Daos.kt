@@ -135,17 +135,16 @@ class QueueDao(private val db: AudralDatabase) {
 class DownloadDao(private val db: AudralDatabase) {
     private fun row(c: Cursor) = DownloadRow(
         c.getLong(0), Location(c.getLong(1), c.getString(2)), c.longOrNull(3), c.longOrNull(4),
-        DownloadState.valueOf(c.getString(5)), c.getString(6), c.getString(7), c.getInt(8) != 0,
+        DownloadState.valueOf(c.getString(5)), c.getString(6), c.getString(7),
     )
 
-    private val select = "SELECT id, source_id, path, size, modified, state, document_uri, error, on_metered FROM downloads"
+    private val select = "SELECT id, source_id, path, size, modified, state, document_uri, error FROM downloads"
 
     fun observeAll(): Flow<List<DownloadRow>> = db.observe(DOWNLOADS) { d -> d.rawQuery("$select ORDER BY id", null).all(::row) }
 
-    /** The first to go, of all or of those that may, or may not, use a metered network. */
-    suspend fun waiting(limit: Int, onMetered: Boolean? = null): List<DownloadRow> = db.read { d ->
-        val which = onMetered?.let { " AND on_metered = " + if (it) 1 else 0 }.orEmpty()
-        d.rawQuery("$select WHERE state = 'WAITING'$which ORDER BY id LIMIT ?", args(limit)).all(::row)
+    /** The first to go. */
+    suspend fun waiting(limit: Int): List<DownloadRow> = db.read { d ->
+        d.rawQuery("$select WHERE state = 'WAITING' ORDER BY id LIMIT ?", args(limit)).all(::row)
     }
 
     suspend fun get(at: Location): DownloadRow? = db.read { d ->
@@ -154,14 +153,14 @@ class DownloadDao(private val db: AudralDatabase) {
 
     /**
      * Queues [files]. One already queued, failed or of another version waits (again); one already here
-     * in the same version stays as it is. [onMetered] is the user's answer for these files alone.
+     * in the same version stays as it is.
      */
-    suspend fun enqueue(files: List<Pair<Location, Entry>>, onMetered: Boolean = false) = db.write(DOWNLOADS) { d ->
+    suspend fun enqueue(files: List<Pair<Location, Entry>>) = db.write(DOWNLOADS) { d ->
         d.compileStatement(
             """
-            INSERT INTO downloads (source_id, path, size, modified, on_metered) SELECT id, ?, ?, ?, ? FROM sources WHERE id = ?
+            INSERT INTO downloads (source_id, path, size, modified) SELECT id, ?, ?, ? FROM sources WHERE id = ?
             ON CONFLICT (source_id, path) DO UPDATE SET
-                size = excluded.size, modified = excluded.modified, state = 'WAITING', error = NULL, on_metered = excluded.on_metered
+                size = excluded.size, modified = excluded.modified, state = 'WAITING', error = NULL
             WHERE state != 'DONE' OR size IS NOT excluded.size OR modified IS NOT excluded.modified
             """.trimIndent(),
         ).use { insert ->
@@ -170,8 +169,7 @@ class DownloadDao(private val db: AudralDatabase) {
                 insert.bindString(1, location.path)
                 entry.size?.let { insert.bindLong(2, it) }
                 entry.modified?.let { insert.bindLong(3, it) }
-                insert.bindLong(4, if (onMetered) 1 else 0)
-                insert.bindLong(5, location.sourceId)
+                insert.bindLong(4, location.sourceId)
                 insert.executeUpdateDelete()
             }
         }

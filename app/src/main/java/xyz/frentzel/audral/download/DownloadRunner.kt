@@ -51,14 +51,13 @@ class DownloadRunner(
     suspend fun pathOf(at: Location): String = safeName(folderOf(at.sourceId)) + "/" + at.path
 
     /**
-     * Runs until none waits of those that may, or may not, use a metered network. Throws [NoSpace] or
-     * [NoFolder] when no download can go on.
+     * Runs until none waits. Throws [NoSpace] or [NoFolder] when no download can go on.
      */
-    suspend fun run(store: DownloadStore, onMetered: Boolean = false) = coroutineScope {
+    suspend fun run(store: DownloadStore) = coroutineScope {
         repeat(AT_ONCE) {
             launch {
                 while (true) {
-                    val waiting = downloads.waiting(limit = AT_ONCE * 2, onMetered)
+                    val waiting = downloads.waiting(limit = AT_ONCE * 2)
                     if (waiting.isEmpty()) break
                     val row = waiting.firstOrNull { taken.add(it.location) }
                     if (row == null) {

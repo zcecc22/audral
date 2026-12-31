@@ -47,7 +47,7 @@ data class DownloadsState(
     val fetched: Map<Long, Long> = emptyMap(),
     val paused: Boolean = false,
     val notice: String? = null,
-    val waitsForNetwork: String? = null,
+    val isOffline: Boolean = false,
 )
 
 @Composable
@@ -63,11 +63,7 @@ fun DownloadsScreen(container: AppContainer, back: () -> Unit) {
     DownloadsContent(
         DownloadsState(
             rows, fetched, paused, notice,
-            waitsForNetwork = when {
-                network == NetworkState.OFFLINE -> "Waiting for a network"
-                network == NetworkState.METERED && rows.orEmpty().none { it.state == DownloadState.WAITING && it.onMetered } -> "Waiting for Wi-Fi"
-                else -> null
-            },
+            isOffline = network == NetworkState.OFFLINE,
         ),
         back,
         pause = { downloads.pause() },
@@ -100,7 +96,11 @@ internal fun DownloadsContent(
                 val left = waiting.sumOf { ((it.size ?: 0) - (state.fetched[it.id] ?: 0)).coerceAtLeast(0) }
                 section(
                     "${waiting.size} left, ${formatBytes(left)}",
-                    note = if (state.paused) state.notice ?: "Paused" else state.waitsForNetwork,
+                    note = when {
+                        state.paused -> state.notice ?: "Paused"
+                        state.isOffline -> "Waiting for a network"
+                        else -> null
+                    },
                     action = if (state.paused) "Resume" to resume else "Pause" to pause,
                 )
                 files(waiting.sortedByDescending { it.id in state.fetched }, state.fetched) { remove(listOf(it)) }

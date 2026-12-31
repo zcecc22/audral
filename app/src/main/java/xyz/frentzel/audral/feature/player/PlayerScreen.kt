@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -25,10 +26,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,6 +45,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import xyz.frentzel.audral.R
 import xyz.frentzel.audral.playback.NowPlaying
 import xyz.frentzel.audral.playback.PlayOrder
@@ -82,7 +86,19 @@ internal fun PlayerContent(
     setOrder: (PlayOrder) -> Unit,
 ) {
     val queue = state.queue
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val currentId = queue.current?.id
+    val isAway by remember(currentId) {
+        derivedStateOf { list.layoutInfo.visibleItemsInfo.let { shown -> currentId != null && shown.isNotEmpty() && shown.none { it.key == currentId } } }
+    }
     ScreenScaffold("Queue", back, actions = {
+        if (isAway) {
+            // The list has the player above its rows, so this leaves two tracks in sight before the current one.
+            IconButton({ scope.launch { list.animateScrollToItem((queue.index - 1).coerceAtLeast(0)) } }) {
+                Icon(painterResource(R.drawable.ic_sym_target), "Go to current track", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         val order = queue.order
         IconButton({ setOrder(PlayOrder.entries[(order.ordinal + 1) % PlayOrder.entries.size]) }) {
             val (icon, label) = when (order) {
@@ -95,7 +111,7 @@ internal fun PlayerContent(
         if (queue.items.isNotEmpty()) TextButton(clear) { Text("Clear") }
     }) { padding ->
         if (queue.items.isEmpty()) return@ScreenScaffold EmptyNote("Nothing in the queue. Tap a track in a folder to play the folder from there.", Modifier.padding(padding))
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize().padding(padding), list, contentPadding = PaddingValues(bottom = 24.dp)) {
             item(key = "current") { Current(state, now, playPause, next, previous, seek) }
             itemsIndexed(queue.items, key = { _, item -> item.id }) { index, item ->
                 QueueRow(

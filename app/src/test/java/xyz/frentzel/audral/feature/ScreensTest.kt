@@ -1,6 +1,9 @@
 package xyz.frentzel.audral.feature
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -12,6 +15,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -26,8 +30,12 @@ import xyz.frentzel.audral.feature.browse.FolderState
 import xyz.frentzel.audral.feature.browse.OnPhone
 import xyz.frentzel.audral.feature.nav.Screen
 import xyz.frentzel.audral.feature.nav.push
+import xyz.frentzel.audral.feature.player.PlayerContent
 import xyz.frentzel.audral.feature.settings.ServerContent
 import xyz.frentzel.audral.feature.settings.ServerForm
+import xyz.frentzel.audral.playback.PlayQueue
+import xyz.frentzel.audral.playback.PlayerState
+import xyz.frentzel.audral.playback.QueueItem
 import xyz.frentzel.audral.playback.port.TrackInfo
 import xyz.frentzel.audral.source.Entry
 import xyz.frentzel.audral.source.Location
@@ -62,6 +70,27 @@ class ScreensTest {
     }
 
     @Test
+    fun `the queue goes to the track that plays, and offers to only when it is out of sight`() {
+        val items = List(200) { QueueItem(it + 1L, Location(1, "Track ${it + 1}.flac"), null, null) }
+        var queue by mutableStateOf(PlayQueue(items, 150))
+        rule.setContent {
+            AudralTheme { PlayerContent(PlayerState(queue = queue), null, {}, {}, {}, {}, {}, {}, {}, { _, _ -> }, {}, {}) }
+        }
+        rule.onNodeWithText("Track 151").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Go to current track").performClick()
+        rule.onNodeWithText("Track 151").assertIsDisplayed()
+        rule.onNodeWithText("Track 149").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Go to current track").assertDoesNotExist()
+        // Back to the first: the player above it comes into sight too.
+        queue = queue.at(1)
+        rule.onNodeWithContentDescription("Go to current track").performClick()
+        rule.onNodeWithText("Track 1").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Next").assertIsDisplayed()
+        queue = PlayQueue()
+        rule.onNodeWithContentDescription("Go to current track").assertDoesNotExist()
+    }
+
+    @Test
     fun `without a network and without a listing, says so and offers to try again`() {
         var tries = 0
         rule.setContent {
@@ -74,13 +103,13 @@ class ScreensTest {
 
     @Test
     fun `a download that doesn't fit can't be started`() {
-        val chosen = ArrayList<Boolean>()
+        var started = false
         rule.setContent {
-            AudralTheme { DownloadDialog(DownloadPlan(listOf(Samples.album to Samples.tracks[0]), 0, 2_000, 0, 1_000), metered = false, {}, { chosen += it }) }
+            AudralTheme { DownloadDialog(DownloadPlan(listOf(Samples.album to Samples.tracks[0]), 0, 2_000, 0, 1_000), metered = false, {}, { started = true }) }
         }
         rule.onNodeWithText("There isn't enough space.").assertIsDisplayed()
         rule.onNodeWithText("Download").performClick()
-        assertTrue(chosen.isEmpty())
+        assertFalse(started)
     }
 
     @Test

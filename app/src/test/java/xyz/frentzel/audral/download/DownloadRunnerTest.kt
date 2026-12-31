@@ -249,20 +249,6 @@ class DownloadRunnerTest {
     }
 
     @Test
-    fun `files that wait for Wi-Fi aren't taken along by one that doesn't`() {
-        val urgent = serve("urgent.flac")
-        val other = serve("other.flac")
-        enqueue("other.flac")
-        runBlocking { downloads.enqueue(listOf(entry("urgent.flac", 300_000)), onMetered = true) }
-        runBlocking { withTimeout(20_000) { runner.run(store, onMetered = true) } }
-        assertArrayEquals(urgent, file("urgent.flac").readBytes())
-        assertEquals(DownloadState.WAITING, row("other.flac")?.state)
-        assertEquals(1, server.requests.size)
-        run()
-        assertArrayEquals(other, file("other.flac").readBytes())
-    }
-
-    @Test
     fun `a file that is there already isn't fetched, but a changed one is`() {
         val bytes = serve("a.flac")
         file("a.flac").apply { parentFile!!.mkdirs() }.writeBytes(bytes)

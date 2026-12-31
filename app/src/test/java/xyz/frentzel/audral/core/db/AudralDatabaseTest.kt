@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -83,22 +84,27 @@ class AudralDatabaseTest {
     }
 
     @Test
-    fun `a database of 0_1_2 keeps everything, and its waiting downloads wait for Wi-Fi`() = runBlocking {
+    fun `databases of 0_1_2 and 0_1_3 keep everything`() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
-        context.deleteDatabase("old.db")
-        context.openOrCreateDatabase("old.db", 0, null).use { old ->
-            AudralDatabase.SCHEMA.forEach { old.execSQL(it.replace(Regex("on_metered.*\n"), "")) }
-            old.execSQL("INSERT INTO sources (id, kind, name, root) VALUES (1, 'SERVER', 'Home', 'https://a.org/')")
-            old.execSQL("INSERT INTO downloads (source_id, path, size) VALUES (1, 'a.flac', 10)")
-            old.version = 1
+        for (version in 1..2) {
+            context.deleteDatabase("old.db")
+            context.openOrCreateDatabase("old.db", 0, null).use { old ->
+                AudralDatabase.SCHEMA.forEach(old::execSQL)
+                if (version == 2) old.execSQL("ALTER TABLE downloads ADD COLUMN on_metered INTEGER NOT NULL DEFAULT 0")
+                old.execSQL("INSERT INTO sources (id, kind, name, root) VALUES (1, 'SERVER', 'Home', 'https://a.org/')")
+                old.execSQL("INSERT INTO downloads (source_id, path, size) VALUES (1, 'a.flac', 10)")
+                old.version = version
+            }
+            val upgraded = AudralDatabase(context, "old.db")
+            val row = upgraded.downloads.waiting(9).single()
+            assertEquals(10L, row.size)
+            upgraded.downloads.setDone(row.id, "content://a")
+            upgraded.downloads.enqueue(listOf(Location(1, "b.flac") to file))
+            assertEquals(listOf("a.flac", "b.flac"), upgraded.downloads.observeAll().first().map { it.location.path })
+            val columns = upgraded.readableDatabase.rawQuery("SELECT * FROM downloads", null).use { it.columnNames.toList() }
+            assertFalse("on_metered" in columns)
+            upgraded.close()
         }
-        val upgraded = AudralDatabase(context, "old.db")
-        val row = upgraded.downloads.waiting(9).single()
-        assertEquals(10L, row.size)
-        assertEquals(listOf(row), upgraded.downloads.waiting(9, onMetered = false))
-        upgraded.downloads.enqueue(listOf(row.location to file), onMetered = true)
-        assertEquals(1, upgraded.downloads.waiting(9, onMetered = true).size)
-        upgraded.close()
     }
 
     @Test

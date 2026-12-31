@@ -54,4 +54,4 @@ Only a real phone and server can tell:
 - [ ] An album that runs through, gapless, as FLAC and as MP3.
 - [ ] Bluetooth and lock screen buttons, a phone call, pulling out headphones.
 - [ ] A long session with the screen off, on Wi-Fi and on mobile data.
-- [ ] A bulk download with the screen off, then airplane mode. No test covers `DownloadJob` and its scheduling; `DocumentStore` is tested only against a stand-in for Android's storage.
+- [ ] A bulk download with the screen off, then airplane mode: hours long, on an SD card, on a real network. `BulkDownloadTest` does a short one on the emulator.

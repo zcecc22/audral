@@ -11,9 +11,9 @@ import xyz.frentzel.audral.download.DownloadPlan
 import xyz.frentzel.audral.ui.design.AlertDialog
 import xyz.frentzel.audral.ui.formatBytes
 
-/** What a download will take, before it is queued. On a metered network, also when. */
+/** What a download will take, before it is queued. */
 @Composable
-internal fun DownloadDialog(plan: DownloadPlan, metered: Boolean, onDismiss: () -> Unit, onDownload: (onMetered: Boolean) -> Unit) {
+internal fun DownloadDialog(plan: DownloadPlan, metered: Boolean, onDismiss: () -> Unit, onDownload: () -> Unit) {
     val tooBig = plan.free != null && plan.bytes > plan.free
     val nothing = plan.files.isEmpty()
     AlertDialog(
@@ -28,14 +28,10 @@ internal fun DownloadDialog(plan: DownloadPlan, metered: Boolean, onDismiss: () 
             }
         },
         confirmButton = {
-            when {
-                nothing -> TextButton(onDismiss) { Text("OK") }
-                metered -> TextButton({ onDownload(false) }, enabled = !tooBig) { Text("Wait for Wi-Fi") }
-                else -> TextButton({ onDownload(false) }, enabled = !tooBig) { Text("Download") }
-            }
+            if (nothing) TextButton(onDismiss) { Text("OK") }
+            else TextButton(onDownload, enabled = !tooBig) { Text("Download") }
         },
         dismissButton = {
-            if (metered && !nothing) TextButton({ onDownload(true) }, enabled = !tooBig) { Text("Download Now") }
             if (!nothing) TextButton(onDismiss) { Text("Cancel") }
         },
     )

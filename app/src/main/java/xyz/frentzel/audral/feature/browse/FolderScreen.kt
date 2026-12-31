@@ -180,10 +180,10 @@ fun FolderScreen(container: AppContainer, at: Location, open: (Screen) -> Unit, 
             found,
             metered = network == NetworkState.METERED,
             onDismiss = { plan = null },
-            onDownload = { onMetered ->
+            onDownload = {
                 plan = null
                 askForNotifications()
-                container.scope.launch { container.downloads.enqueue(found, onMetered) }
+                container.scope.launch { container.downloads.enqueue(found) }
                 open(Screen.Downloads)
             },
         )

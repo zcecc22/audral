@@ -15,8 +15,6 @@ data class DownloadRow(
     val state: DownloadState,
     val documentUri: String?,
     val error: String?,
-    /** Whether it may use a metered network, or waits for one that isn't. */
-    val onMetered: Boolean = false,
 )
 
 /** Where downloaded files go. Blocking. */
