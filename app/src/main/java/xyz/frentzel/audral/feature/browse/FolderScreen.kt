@@ -1,5 +1,6 @@
 package xyz.frentzel.audral.feature.browse
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -37,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -124,10 +126,28 @@ fun FolderScreen(container: AppContainer, at: Location, open: (Screen) -> Unit, 
     var toDownload by rememberSaveable { mutableStateOf(emptyList<String>()) }
 
     /** Without a network, what isn't on the phone is left out: skipping past it would end the music early. */
-    fun playable(files: List<Pair<Location, Entry>>, alsoKeep: Entry? = null): List<Pair<Location, Entry>> {
+    fun playable(files: List<Pair<Location, Entry>>): List<Pair<Location, Entry>> {
         if (online || source?.kind != SourceKind.SERVER) return files
         val here = OnPhone(rows, at.sourceId).files
-        return files.filter { (location, entry) -> location.path in here || entry == alsoKeep }
+        return files.filter { (location, _) -> location.path in here }
+    }
+
+    // Nothing else on this screen shows that a tap did something. One at a time: they would queue up.
+    val context = LocalContext.current
+    var toast by remember { mutableStateOf<Toast?>(null) }
+    fun say(text: String) {
+        toast?.cancel()
+        toast = Toast.makeText(context, text, Toast.LENGTH_SHORT).also { it.show() }
+    }
+
+    fun add(files: List<Pair<Location, Entry>>, next: Boolean) {
+        val found = playable(files)
+        val what = found.singleOrNull()?.first?.name?.substringBeforeLast('.') ?: "${found.size} tracks"
+        when {
+            found.isEmpty() -> say(if (files.isEmpty()) "No music in there" else "No network, and this isn't on the phone")
+            container.player.add(found, next) -> {}
+            else -> say(if (next) "Next: $what" else "At the end: $what")
+        }
     }
 
     /** Opens the selected folders all the way down, then hands over what was found. */
@@ -164,12 +184,9 @@ fun FolderScreen(container: AppContainer, at: Location, open: (Screen) -> Unit, 
         open = { open(Screen.Folder(it)) },
         back = back,
         retry = { attempt++ },
-        play = { entry ->
-            val files = playable(entries.orEmpty().filter { !it.isFolder }.map { at.child(it.name) to it }, alsoKeep = entry)
-            container.player.play(files, files.indexOfFirst { it.second == entry }.coerceAtLeast(0))
-        },
+        play = { entry -> add(listOf(at.child(entry.name) to entry), next = true) },
         playSelected = { gather("Opening the folders…", it) { files -> container.player.play(playable(files)) } },
-        addSelected = { gather("Opening the folders…", it) { files -> container.player.add(playable(files), next = false) } },
+        addSelected = { selected, next -> gather("Opening the folders…", selected) { files -> add(files, next) } },
         downloadSelected = {
             toDownload = it.map { (_, entry) -> entry.name }
             if (container.prefs.downloadFolder.value == null) pickDownloads() else prepare()
@@ -199,7 +216,7 @@ internal fun FolderContent(
     retry: () -> Unit,
     play: (Entry) -> Unit,
     playSelected: (List<Pair<Location, Entry>>) -> Unit,
-    addSelected: (List<Pair<Location, Entry>>) -> Unit,
+    addSelected: (List<Pair<Location, Entry>>, next: Boolean) -> Unit,
     downloadSelected: (List<Pair<Location, Entry>>) -> Unit,
     initialSelection: Set<String> = emptySet(),
 ) {
@@ -222,7 +239,8 @@ internal fun FolderContent(
             if (selected.isNotEmpty()) {
                 TextButton({ selected = state.entries.orEmpty().map { it.name } }) { Text("All") }
                 IconButton(use(playSelected)) { Icon(painterResource(R.drawable.ic_sym_play), "Play") }
-                IconButton(use(addSelected)) { Icon(painterResource(R.drawable.ic_sym_add), "Add to queue") }
+                IconButton(use { addSelected(it, true) }) { Icon(painterResource(R.drawable.ic_sym_queue_next), "Add after current track") }
+                IconButton(use { addSelected(it, false) }) { Icon(painterResource(R.drawable.ic_sym_queue_end), "Add to end of queue") }
                 if (isServer) IconButton(use(downloadSelected), enabled = state.online) {
                     Icon(painterResource(R.drawable.ic_sym_download), "Download")
                 }

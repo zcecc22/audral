@@ -54,9 +54,11 @@ class ScreensTest {
     fun `holding selects, tapping adds, and a download gets the whole selection`() {
         var downloaded: List<Pair<Location, Entry>>? = null
         var opened: Location? = null
+        val tapped = ArrayList<String>()
+        val added = ArrayList<Pair<List<String>, Boolean>>()
         rule.setContent {
             AudralTheme {
-                FolderContent(FolderState(Samples.server, Samples.artist, Samples.albums), null, { opened = it }, {}, {}, {}, {}, {}, { downloaded = it })
+                FolderContent(FolderState(Samples.server, Samples.artist, Samples.albums), null, { opened = it }, {}, {}, { tapped += it.name }, {}, { files, next -> added += files.map { it.first.name } to next }, { downloaded = it })
             }
         }
         rule.onNodeWithText("2012 - Fieldwork").performTouchInput { longClick() }
@@ -64,7 +66,15 @@ class ScreensTest {
         rule.onNodeWithContentDescription("Download").performClick()
         assertEquals(listOf("Lantern Choir/2012 - Fieldwork", "Lantern Choir/Demo.mp3"), downloaded!!.map { it.first.path })
         assertNull(opened)
-        // Done selecting: a tap opens again.
+        for ((button, next) in listOf("Add after current track" to true, "Add to end of queue" to false)) {
+            rule.onNodeWithText("Demo.mp3").performTouchInput { longClick() }
+            rule.onNodeWithContentDescription(button).performClick()
+            assertEquals(listOf("Demo.mp3") to next, added.last())
+        }
+        assertTrue(tapped.isEmpty())
+        // Done selecting: a tap plays or opens again.
+        rule.onNodeWithText("Demo.mp3").performClick()
+        assertEquals(listOf("Demo.mp3"), tapped)
         rule.onNodeWithText("2012 - Fieldwork").performClick()
         assertEquals("Lantern Choir/2012 - Fieldwork", opened?.path)
     }
@@ -94,7 +104,7 @@ class ScreensTest {
     fun `without a network and without a listing, says so and offers to try again`() {
         var tries = 0
         rule.setContent {
-            AudralTheme { FolderContent(FolderState(Samples.server, Samples.artist, error = "No network", online = false), null, {}, {}, { tries++ }, {}, {}, {}, {}) }
+            AudralTheme { FolderContent(FolderState(Samples.server, Samples.artist, error = "No network", online = false), null, {}, {}, { tries++ }, {}, {}, { _, _ -> }, {}) }
         }
         rule.onNodeWithText("No network").assertIsDisplayed()
         rule.onNodeWithText("Try Again").performClick()

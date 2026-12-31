@@ -69,6 +69,17 @@ class LibraryTest {
     }
 
     @Test
+    fun `dotfiles are neither listed nor found in a folder, also in listings from before`() = runBlocking {
+        server.pages[""] = """<a href="._a.flac">x</a><a href="a.flac">x</a><a href=".hidden/">x</a><a href="b/">x</a>"""
+        server.pages["b/"] = """<a href=".c.flac">x</a><a href="c.flac">x</a>"""
+        assertEquals(listOf("b", "a.flac"), library.list(Location(id, "")).map { it.name }.sortedByDescending { it == "b" })
+        val found = library.walk(listOf(Location(id, "b") to Entry("b", true)), ::isAudio)
+        assertEquals(listOf("b/c.flac"), found.map { it.first.path })
+        database.listings.save(Location(id, "old"), listOf(Entry(".d.flac", false), Entry("d.flac", false)))
+        assertEquals(listOf("d.flac"), library.remembered(Location(id, "old"))?.map { it.name })
+    }
+
+    @Test
     fun `two servers of one name don't share a folder`() = runBlocking {
         val other = database.sources.save(Source(0, SourceKind.SERVER, "home", "https://b.org/"), null)
         assertEquals("Home", library.folderOf(id))

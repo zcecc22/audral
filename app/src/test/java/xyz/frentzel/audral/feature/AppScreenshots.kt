@@ -50,7 +50,7 @@ class AppScreenshots {
     private fun Folder(at: Location, entries: List<xyz.frentzel.audral.source.Entry>, rows: List<DownloadRow>, online: Boolean, selected: Set<String> = emptySet()) =
         FolderContent(
             FolderState(Samples.server, at, entries, online = online, onPhone = OnPhone(rows, 2), playing = Samples.queue.current?.location),
-            null, {}, {}, {}, {}, {}, {}, {}, initialSelection = selected,
+            null, {}, {}, {}, {}, {}, { _, _ -> }, {}, initialSelection = selected,
         )
 
     @Test

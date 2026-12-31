@@ -105,7 +105,13 @@ class Player(
         startService()
     }
 
-    fun add(files: List<Pair<Location, Entry>>, next: Boolean) = items(files).let { added -> engine.edit { it.plus(added, next) } }
+    /** Queues [files] after the current track if [next], else at the end. True if the queue was empty, so they play now. */
+    fun add(files: List<Pair<Location, Entry>>, next: Boolean): Boolean {
+        val plays = files.isNotEmpty() && state.value.queue.items.isEmpty()
+        engine.add(items(files), next)
+        if (plays) startService()
+        return plays
+    }
 
     fun setPlaying(value: Boolean) {
         engine.setPlaying(value)

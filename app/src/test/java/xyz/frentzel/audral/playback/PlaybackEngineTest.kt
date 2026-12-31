@@ -361,6 +361,21 @@ class PlaybackEngineTest {
     }
 
     @Test
+    fun `adding to an empty queue plays, and to another only queues`() {
+        for (id in 1L..4L) track(id, 20_000)
+        fun item(id: Long) = queue(id).items
+        engine.add(item(1), next = true)
+        waitFor("the first") { engine.state.value.playing && current == 1L }
+        engine.setPlaying(false)
+        engine.add(item(2), next = false)
+        engine.add(item(3), next = true)
+        engine.add(item(4), next = true)
+        waitFor("the queue") { engine.state.value.queue.items.map { it.id } == listOf(1L, 4L, 3L, 2L) }
+        assertEquals(1L, current)
+        assertEquals(false, engine.state.value.playing)
+    }
+
+    @Test
     fun `a track added while the last one ends still plays`() {
         val first = track(1, 1_000).pcm
         track(2, 1_000)

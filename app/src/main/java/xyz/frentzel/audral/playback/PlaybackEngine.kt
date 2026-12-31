@@ -144,8 +144,21 @@ class PlaybackEngine(
         } else start(positionUs)
     }
 
+    /** Queues [added] after the current track if [next], else at the end. An empty queue starts to play. */
+    fun add(added: List<QueueItem>, next: Boolean) = post {
+        if (added.isEmpty()) return@post
+        if (queue.items.isNotEmpty()) return@post change { it.plus(added, next) }
+        queue = queue.plus(added, next)
+        error = null
+        failures = 0
+        playing = true
+        start(0)
+    }
+
     /** Edits the queue. What plays goes on, unless it was taken out. */
-    fun edit(change: (PlayQueue) -> PlayQueue) = post {
+    fun edit(change: (PlayQueue) -> PlayQueue) = post { change(change) }
+
+    private fun change(change: (PlayQueue) -> PlayQueue) {
         val before = queue.current
         val wasLast = queue.next == null
         queue = change(queue)

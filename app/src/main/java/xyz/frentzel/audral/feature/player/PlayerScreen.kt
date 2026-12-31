@@ -110,7 +110,7 @@ internal fun PlayerContent(
         }
         if (queue.items.isNotEmpty()) TextButton(clear) { Text("Clear") }
     }) { padding ->
-        if (queue.items.isEmpty()) return@ScreenScaffold EmptyNote("Nothing in the queue. Tap a track in a folder to play the folder from there.", Modifier.padding(padding))
+        if (queue.items.isEmpty()) return@ScreenScaffold EmptyNote("Nothing in the queue. Tap a track in a folder to play it, or hold to select several.", Modifier.padding(padding))
         LazyColumn(Modifier.fillMaxSize().padding(padding), list, contentPadding = PaddingValues(bottom = 24.dp)) {
             item(key = "current") { Current(state, now, playPause, next, previous, seek) }
             itemsIndexed(queue.items, key = { _, item -> item.id }) { index, item ->

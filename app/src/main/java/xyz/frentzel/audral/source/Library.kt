@@ -44,13 +44,13 @@ class Library(
     suspend fun list(at: Location): List<Entry> {
         val (source, reader) = source(at.sourceId)
         requireNetwork(source)
-        val entries = withContext(Dispatchers.IO) { reader.list(at.path) }
+        val entries = withContext(Dispatchers.IO) { reader.list(at.path) }.shown()
         if (source.kind == SourceKind.SERVER) database.listings.save(at, entries)
         return entries
     }
 
     /** The folder as a server last listed it, or null. */
-    suspend fun remembered(at: Location): List<Entry>? = database.listings.get(at)
+    suspend fun remembered(at: Location): List<Entry>? = database.listings.get(at)?.shown()
 
     /**
      * The files in [selection] that [wanted] takes, folders opened all the way down, in the order they
