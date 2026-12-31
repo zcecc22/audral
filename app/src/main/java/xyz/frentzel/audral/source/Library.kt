@@ -77,8 +77,9 @@ class Library(
     /** The file's bytes. Blocking. */
     @Throws(IOException::class)
     fun open(at: Location, entry: Entry): ByteSource = runBlocking {
+        // Before the server is thought of: this needs neither its password nor a network.
+        openDownloaded(at)?.let { return@runBlocking it }
         val (source, reader) = source(at.sourceId)
-        if (source.kind == SourceKind.SERVER) openDownloaded(at)?.let { return@runBlocking it }
         if (reader is RemoteSource) reader.kept(at.path, entry)?.let { return@runBlocking it }
         requireNetwork(source)
         reader.open(at.path, entry)

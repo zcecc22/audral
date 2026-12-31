@@ -247,6 +247,25 @@ class RemoteTest {
         assertTrue("${server.requests.size} requests", server.requests.size < 10)
     }
 
+    @Test(timeout = 20_000)
+    fun `cuts far apart, with music in between, don't add up to a server that is away`() {
+        server.files[entry.name] = TestServer.File(bytes)
+        server.cutAfter = 700_000
+        server.beforeChunk = { _, _ -> Thread.sleep(10) } // Some 400 ms from cut to cut.
+        val stream = RemoteStream(server.http(), entry.name, entry.size, folder.newFile(), {}, {}, patienceMs = 300)
+        stream.reader()!!.use { assertArrayEquals(bytes, it.readAll()) }
+    }
+
+    @Test(timeout = 10_000)
+    fun `a stream that failed isn't handed to the next who asks`() {
+        val cache = cache()
+        cache.open(server.http(), entry.name, entry).use { failed ->
+            assertThrows(SourceException.NotFound::class.java) { failed.readAll() }
+            server.files[entry.name] = TestServer.File(bytes)
+            cache.open(server.http(), entry.name, entry).use { assertArrayEquals(bytes, it.readAll()) }
+        }
+    }
+
     @Test(timeout = 10_000)
     fun `a full phone is named, not blamed on the server`() {
         server.files[entry.name] = TestServer.File(bytes)

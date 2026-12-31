@@ -5,6 +5,7 @@ import android.security.keystore.KeyProperties.BLOCK_MODE_GCM
 import android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE
 import android.security.keystore.KeyProperties.PURPOSE_DECRYPT
 import android.security.keystore.KeyProperties.PURPOSE_ENCRYPT
+import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.Key
 import java.security.KeyStore
@@ -18,6 +19,7 @@ class SealedPassword(val bytes: ByteArray)
 
 /** Encrypts server passwords at rest. An interface because the JVM tests have no Android Keystore. */
 interface PasswordVault {
+    @Throws(IOException::class)
     fun seal(password: String): SealedPassword
 
     /** Null when it can't be read any more, for example because the key is gone: ask for it again. */
@@ -47,10 +49,16 @@ class KeystorePasswordVault : PasswordVault {
         }
     }
 
-    override fun seal(password: String): SealedPassword = with(Cipher.getInstance(CIPHER)) {
-        // The Keystore picks a fresh nonce each time, and refuses one from us.
-        init(Cipher.ENCRYPT_MODE, key)
-        SealedPassword(iv + doFinal(password.toByteArray()))
+    override fun seal(password: String): SealedPassword = try {
+        with(Cipher.getInstance(CIPHER)) {
+            // The Keystore picks a fresh nonce each time, and refuses one from us.
+            init(Cipher.ENCRYPT_MODE, key)
+            SealedPassword(iv + doFinal(password.toByteArray()))
+        }
+    } catch (e: GeneralSecurityException) {
+        throw IOException("Android couldn't store the password", e)
+    } catch (e: ProviderException) {
+        throw IOException("Android couldn't store the password", e)
     }
 
     override fun open(sealed: SealedPassword): String? = try {

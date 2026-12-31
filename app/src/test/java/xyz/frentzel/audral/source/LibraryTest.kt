@@ -60,6 +60,15 @@ class LibraryTest {
     }
 
     @Test
+    fun `a downloaded track plays also when the password can't be read`() = runBlocking {
+        val copy = folder.newFile("a.flac").apply { writeBytes(bytes) }
+        database.sources.save(Source(id, SourceKind.SERVER, "Home", server.base.toString(), "ann"), null)
+        database.downloads.enqueue(listOf(at to entry))
+        database.downloads.setDone(database.downloads.get(at)!!.id, Uri.fromFile(copy).toString())
+        assertArrayEquals(bytes, library.open(at, entry).readAll())
+    }
+
+    @Test
     fun `two servers of one name don't share a folder`() = runBlocking {
         val other = database.sources.save(Source(0, SourceKind.SERVER, "home", "https://b.org/"), null)
         assertEquals("Home", library.folderOf(id))

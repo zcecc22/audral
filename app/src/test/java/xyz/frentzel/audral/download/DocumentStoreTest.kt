@@ -44,6 +44,9 @@ class FilesProvider : DocumentsProvider() {
     /** As the phone's own provider says that it couldn't. */
     var broken = false
 
+    /** Every write finds the phone full. */
+    var full = false
+
     private val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
     private fun file(id: String) = File(root, id.removePrefix("primary:")).also { if (!it.exists()) throw FileNotFoundException("Missing file for $id") }
     private fun id(file: File) = "primary:" + file.relativeTo(root).path
@@ -60,7 +63,7 @@ class FilesProvider : DocumentsProvider() {
     }
 
     override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor =
-        ParcelFileDescriptor.open(file(documentId), ParcelFileDescriptor.parseMode(mode))
+        ParcelFileDescriptor.open(if (full) File("/dev/full") else file(documentId), ParcelFileDescriptor.parseMode(mode))
 
     override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
         if (broken) throw IllegalStateException("Failed to touch $displayName")
@@ -208,6 +211,21 @@ class DocumentStoreTest {
         assertThrows(java.io.IOException::class.java) { part.finish() }
         assertThrows(java.io.IOException::class.java) { store.part("a/2.flac", V) }
         assertThrows(java.io.IOException::class.java) { store.part("b/1.flac", V) }
+    }
+
+    @Test
+    fun `a full phone is told from other failures`() {
+        provider.full = true
+        store.part("a/1.flac", V).use { part -> assertThrows(NoSpace::class.java) { part.append(bytes, 1_000) } }
+    }
+
+    @Test
+    fun `a folder with a file's name is never deleted for it`() {
+        val kept = File(music, "a/1.flac/kept.txt")
+        kept.parentFile!!.mkdirs()
+        kept.writeText("mine")
+        assertThrows(java.io.IOException::class.java) { store.write("a/1.flac", bytes) }
+        assertTrue(kept.exists())
     }
 
     @Test

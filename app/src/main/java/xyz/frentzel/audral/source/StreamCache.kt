@@ -133,6 +133,9 @@ internal class RemoteStream(
     private var readers = 0
     private var failure: IOException? = null
     private var closed = false
+
+    /** Something came since the last failure. */
+    private var gotFurther = false
     private var connection: Download? = null
 
     /** The connection was closed on purpose, to fetch from elsewhere. */
@@ -142,9 +145,9 @@ internal class RemoteStream(
         thread(name = "stream", isDaemon = true) { run() }
     }
 
-    /** Another reader of the same bytes, or null if the stream has ended. */
+    /** Another reader of the same bytes, or null if the stream has ended or given up. */
     fun reader(): ByteSource? = synchronized(lock) {
-        if (closed) return null
+        if (closed || failure != null) return null
         readers++
         Reader()
     }
@@ -222,16 +225,19 @@ internal class RemoteStream(
                 }
                 if (start == null) return onComplete()
                 try {
-                    if (fetch(start)) {
-                        firstFailure = 0L
-                        pause = 500L
-                    }
+                    fetch(start)
                 } catch (e: IOException) {
                     synchronized(lock) {
                         connection = null
                         if (closed) return@synchronized
                         // Once: it says nothing about how the next request goes.
                         if (moved) return@synchronized run { moved = false }
+                        // Patience is for a server that gives nothing, not for one that cuts now and then.
+                        if (gotFurther) {
+                            gotFurther = false
+                            firstFailure = 0L
+                            pause = 500L
+                        }
                         val now = System.nanoTime() / 1_000_000
                         if (firstFailure == 0L) firstFailure = now
                         val lasting = e is SourceException && !e.isTransient
@@ -263,10 +269,10 @@ internal class RemoteStream(
     }
 
     /** Fetches from [start] until the end, or something already here, or the reader needs another place. */
-    private fun fetch(start: Long): Boolean {
+    private fun fetch(start: Long) {
         val answer = http.get(path, offset = start, ifRange = synchronized(lock) { validator })
         synchronized(lock) {
-            if (closed) return answer.close().let { false }
+            if (closed) return answer.close()
             // Nothing read yet: the listing was old, and this is how big the file is now.
             if (validator == null && filled.isEmpty && answer.total != null) total = answer.total
             // The size decides too: a server without either header can still be caught changing it.
@@ -284,14 +290,13 @@ internal class RemoteStream(
             fetchAt = answer.offset
             lock.notifyAll()
         }
-        var progress = false
         answer.use {
             val buffer = ByteArray(64 * 1024)
             var position = answer.offset
             while (true) {
                 val count = answer.body.read(buffer)
                 synchronized(lock) {
-                    if (closed) return progress
+                    if (closed) return
                     if (count > 0) {
                         try {
                             access.seek(position)
@@ -302,7 +307,7 @@ internal class RemoteStream(
                         filled.add(position, position + count)
                         position += count
                         fetchAt = position
-                        progress = true
+                        gotFurther = true
                         lock.notifyAll()
                     }
                     val size = total!!
@@ -311,14 +316,14 @@ internal class RemoteStream(
                         connection = null
                         moved = false
                         if (count < 0 && position < size) throw IOException("cut off at $position of $size")
-                        return progress
+                        return
                     }
                     val wanted = waiting.firstOrNull { filled.endOf(it) == null }
                     val elsewhere = wanted != null && wanted !in position..position + NEAR
                     if (!wholeFileOnly && (elsewhere || filled.endOf(position) != null)) {
                         connection = null
                         moved = false
-                        return progress
+                        return
                     }
                 }
             }

@@ -116,7 +116,7 @@ class DocumentStore(private val resolver: ContentResolver, private val tree: Uri
         override fun finish(): String = writing {
             channel.force(false)
             close()
-            children(folder)[key(name)]?.let { DocumentsContract.deleteDocument(resolver, uri(it.id)) }
+            children(folder)[key(name)]?.takeIf { !it.isFolder }?.let { DocumentsContract.deleteDocument(resolver, uri(it.id)) }
             (DocumentsContract.renameDocument(resolver, uri, name) ?: uri).toString()
         }
 
@@ -132,6 +132,10 @@ class DocumentStore(private val resolver: ContentResolver, private val tree: Uri
         /** Android's storage doesn't tell upper case from lower: "Live" is there if "live" is. */
         fun key(name: String) = name.lowercase()
 
+        /** A channel's write, unlike a stream's, brings only the system's words for it. */
+        fun isFull(e: IOException) = (e.cause as? ErrnoException)?.errno == OsConstants.ENOSPC ||
+            e.message.orEmpty().let { "ENOSPC" in it || "No space left" in it }
+
         fun <T> writing(block: () -> T): T = try {
             block()
         } catch (_: SecurityException) {
@@ -146,7 +150,7 @@ class DocumentStore(private val resolver: ContentResolver, private val tree: Uri
         } catch (e: UnsupportedOperationException) {
             throw IOException("Files can't be written to the download folder. Choose another in Settings", e)
         } catch (e: IOException) {
-            throw if ((e.cause as? ErrnoException)?.errno == OsConstants.ENOSPC || e.message?.contains("ENOSPC") == true) NoSpace(e) else e
+            throw if (isFull(e)) NoSpace(e) else e
         }
     }
 }
