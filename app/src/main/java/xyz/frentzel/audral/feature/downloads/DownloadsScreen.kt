@@ -65,7 +65,7 @@ fun DownloadsScreen(container: AppContainer, back: () -> Unit) {
             rows, fetched, paused, notice,
             waitsForNetwork = when {
                 network == NetworkState.OFFLINE -> "Waiting for a network"
-                network == NetworkState.METERED && !container.prefs.downloadOnMetered -> "Waiting for Wi-Fi"
+                network == NetworkState.METERED && rows.orEmpty().none { it.state == DownloadState.WAITING && it.onMetered } -> "Waiting for Wi-Fi"
                 else -> null
             },
         ),

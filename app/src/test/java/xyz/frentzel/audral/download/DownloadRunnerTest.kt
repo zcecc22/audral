@@ -122,11 +122,11 @@ class DownloadRunnerTest {
             job.cancelAndJoin()
         }
         assertEquals(DownloadState.WAITING, row("a.flac")?.state)
-        assertTrue(file("a.flac.part").length() > 400_000)
+        assertTrue(store.parts("My_ Server/a.flac").single().length() > 400_000)
         server.beforeChunk = { _, _ -> }
         run()
         assertArrayEquals(bytes, file("a.flac").readBytes())
-        assertFalse(file("a.flac.part").exists())
+        assertTrue(store.parts("My_ Server/a.flac").isEmpty())
         assertTrue(server.requests.last().range != null)
     }
 
@@ -138,6 +138,128 @@ class DownloadRunnerTest {
         enqueue("a.flac")
         run()
         assertArrayEquals(bytes, file("a.flac").readBytes())
+    }
+
+    /** Stops a run once some of "a.flac" is here. */
+    private fun fetchSome() {
+        server.cutAfter = 100_000
+        server.beforeChunk = { _, sent -> if (sent > 80_000) server.failWith = 503 }
+        val slow = DownloadRunner(downloads, { server.http() }, { "My: Server" }, retryPauseMs = 5_000)
+        runBlocking {
+            val job = launch(Dispatchers.Default) { slow.run(store) }
+            waitFor("some of it") { server.failWith != null && (slow.progress.value.values.firstOrNull() ?: 0) > 0 }
+            kotlinx.coroutines.delay(100)
+            job.cancelAndJoin()
+        }
+        server.cutAfter = Int.MAX_VALUE
+        server.beforeChunk = { _, _ -> }
+        server.failWith = null
+    }
+
+    @Test
+    fun `a file replaced on the server between two runs isn't a mix of both`() {
+        serve("a.flac")
+        enqueue("a.flac")
+        fetchSome()
+        val replaced = serve("a.flac", 400_000, seed = 9)
+        server.files["a.flac"]!!.modified = "Tue, 02 Jan 2024 12:00:00 GMT"
+        runBlocking { downloads.enqueue(listOf(Location(source, "a.flac") to Entry("a.flac", false, 400_000, modified + 86_400_000))) }
+        run()
+        assertEquals(DownloadState.DONE, row("a.flac")?.state)
+        assertArrayEquals(replaced, file("a.flac").readBytes())
+        assertEquals(listOf("a.flac"), file("a.flac").parentFile!!.list()!!.toList())
+    }
+
+    @Test
+    fun `removed and queued again while it is fetched, it still comes out right`() {
+        val bytes = serve("a.flac", 2_000_000)
+        enqueue("a.flac", 2_000_000)
+        val go = CountDownLatch(1)
+        server.beforeChunk = { _, sent -> if (sent > 100_000 && server.requests.size == 1) go.await() else Thread.sleep(1) }
+        runBlocking {
+            val job = launch(Dispatchers.Default) { runner.run(store) }
+            waitFor("some of it") { runner.progress.value.isNotEmpty() }
+            downloads.remove(listOf(row("a.flac")!!.id))
+            enqueue("a.flac", 2_000_000)
+            enqueue("b.flac")
+            serve("b.flac")
+            kotlinx.coroutines.delay(300)
+            go.countDown()
+            withTimeout(15_000) { job.join() }
+        }
+        assertEquals(null, row("a.flac")?.error)
+        assertEquals(DownloadState.DONE, row("a.flac")?.state)
+        assertArrayEquals(bytes, file("a.flac").readBytes())
+        assertEquals(DownloadState.DONE, row("b.flac")?.state)
+    }
+
+    @Test
+    fun `queued in a new version while the old one is fetched, the new one is what stays`() {
+        serve("a.flac")
+        enqueue("a.flac")
+        val go = CountDownLatch(1)
+        server.beforeChunk = { _, sent -> if (sent > 100_000) go.await() }
+        val replaced = testBytes(300_000, 9)
+        runBlocking {
+            val job = launch(Dispatchers.Default) { runner.run(store) }
+            waitFor("some of it") { runner.progress.value.isNotEmpty() }
+            server.files["a.flac"] = TestServer.File(replaced, "Tue, 02 Jan 2024 12:00:00 GMT")
+            downloads.enqueue(listOf(Location(source, "a.flac") to Entry("a.flac", false, 300_000, modified + 86_400_000)))
+            go.countDown()
+            withTimeout(15_000) { job.join() }
+        }
+        assertEquals(DownloadState.DONE, row("a.flac")?.state)
+        assertArrayEquals(replaced, file("a.flac").readBytes())
+    }
+
+    @Test
+    fun `a whole part of unknown size that couldn't be put in place`() {
+        val bytes = serve("a.flac")
+        runBlocking { downloads.enqueue(listOf(Location(source, "a.flac") to Entry("a.flac", false, null, modified))) }
+        store.failFinish = true
+        run()
+        assertEquals(null, row("a.flac")?.error)
+        assertArrayEquals(bytes, file("a.flac").readBytes())
+    }
+
+    @Test
+    fun `files queued during the last one still go two at a time`() {
+        val now = AtomicInteger()
+        val most = AtomicInteger()
+        val go = CountDownLatch(1)
+        server.beforeChunk = { path, sent ->
+            if (path == "a.flac") go.await()
+            else {
+                if (sent == 0) most.accumulateAndGet(now.incrementAndGet(), ::maxOf)
+                Thread.sleep(10)
+                if (sent >= 280_000) now.decrementAndGet()
+            }
+        }
+        serve("a.flac")
+        enqueue("a.flac")
+        runBlocking {
+            val job = launch(Dispatchers.Default) { runner.run(store) }
+            waitFor("the first") { server.requests.isNotEmpty() }
+            kotlinx.coroutines.delay(200)
+            for (i in 1..4) serve("$i.flac").also { enqueue("$i.flac") }
+            go.countDown()
+            withTimeout(15_000) { job.join() }
+        }
+        assertEquals(2, most.get())
+    }
+
+    @Test
+    fun `files that wait for Wi-Fi aren't taken along by one that doesn't`() {
+        val urgent = serve("urgent.flac")
+        val other = serve("other.flac")
+        enqueue("other.flac")
+        runBlocking { downloads.enqueue(listOf(entry("urgent.flac", 300_000)), onMetered = true) }
+        runBlocking { withTimeout(20_000) { runner.run(store, onMetered = true) } }
+        assertArrayEquals(urgent, file("urgent.flac").readBytes())
+        assertEquals(DownloadState.WAITING, row("other.flac")?.state)
+        assertEquals(1, server.requests.size)
+        run()
+        assertArrayEquals(other, file("other.flac").readBytes())
     }
 
     @Test
@@ -231,6 +353,22 @@ class DownloadRunnerTest {
         }
         assertNull(row("a.flac"))
         assertFalse(file("a.flac").exists())
+    }
+
+    @Test
+    fun `one removed while the server is away leaves nothing behind`() {
+        serve("a.flac")
+        enqueue("a.flac")
+        fetchSome()
+        assertEquals(1, store.parts("My_ Server/a.flac").size)
+        server.close()
+        runBlocking {
+            val job = launch(Dispatchers.Default) { runner.run(store) }
+            kotlinx.coroutines.delay(100)
+            downloads.remove(listOf(row("a.flac")!!.id))
+            withTimeout(10_000) { job.join() }
+        }
+        assertTrue(store.parts("My_ Server/a.flac").isEmpty())
     }
 
     @Test

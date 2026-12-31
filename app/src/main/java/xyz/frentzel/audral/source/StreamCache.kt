@@ -29,7 +29,13 @@ class StreamCache(private val dir: File, private val maxBytes: Long = 1L shl 30)
         synchronized(this) {
             streams[file]?.reader()?.let { return it }
             if (file.exists()) return whole(file)
-            val partial = File.createTempFile("stream", PARTIAL, dir)
+            // Android's "Clear cache" takes the folder too.
+            dir.mkdirs()
+            val partial = try {
+                File.createTempFile("stream", PARTIAL, dir)
+            } catch (e: IOException) {
+                throw SourceException.PhoneFull(e)
+            }
             val stream = RemoteStream(http, path, entry.size, partial, { keep(partial, file) }, { release(it, partial, file) })
             streams[file] = stream
             return stream.reader()!!
@@ -224,7 +230,8 @@ internal class RemoteStream(
                     synchronized(lock) {
                         connection = null
                         if (closed) return@synchronized
-                        if (moved) return@synchronized
+                        // Once: it says nothing about how the next request goes.
+                        if (moved) return@synchronized run { moved = false }
                         val now = System.nanoTime() / 1_000_000
                         if (firstFailure == 0L) firstFailure = now
                         val lasting = e is SourceException && !e.isTransient
@@ -286,8 +293,12 @@ internal class RemoteStream(
                 synchronized(lock) {
                     if (closed) return progress
                     if (count > 0) {
-                        access.seek(position)
-                        access.write(buffer, 0, count)
+                        try {
+                            access.seek(position)
+                            access.write(buffer, 0, count)
+                        } catch (e: IOException) {
+                            throw SourceException.PhoneFull(e)
+                        }
                         filled.add(position, position + count)
                         position += count
                         fetchAt = position
@@ -298,6 +309,7 @@ internal class RemoteStream(
                     val done = count < 0 || position >= size
                     if (done) {
                         connection = null
+                        moved = false
                         if (count < 0 && position < size) throw IOException("cut off at $position of $size")
                         return progress
                     }
@@ -305,6 +317,7 @@ internal class RemoteStream(
                     val elsewhere = wanted != null && wanted !in position..position + NEAR
                     if (!wholeFileOnly && (elsewhere || filled.endOf(position) != null)) {
                         connection = null
+                        moved = false
                         return progress
                     }
                 }

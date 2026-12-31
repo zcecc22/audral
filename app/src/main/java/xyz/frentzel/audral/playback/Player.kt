@@ -8,6 +8,7 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -32,7 +33,10 @@ data class NowPlaying(
     val artist: String?,
     val album: String?,
     val cover: Bitmap?,
-)
+) {
+    /** Something was found in the file or beside it. */
+    val isTagged: Boolean get() = artist != null || cover != null
+}
 
 /** The app's side of the engine: remembers the queue, reads tags, and keeps a service up while it plays. */
 class Player(
@@ -64,9 +68,19 @@ class Player(
             remember()
         }
         scope.launch {
-            state.map { it.queue.current }.distinctUntilChanged().collectLatest { item ->
-                playing.value = item?.let(::untagged)
-                if (item != null) playing.value = tagged(item)
+            var tagging: Job? = null
+            state.map { it.queue.current to it.playing }.distinctUntilChanged().collect { (item, isPlaying) ->
+                val shown = playing.value
+                val isNew = item != shown?.item
+                // Tags that couldn't be read, as without a network, are tried again with play.
+                if (!isNew && (item == null || !isPlaying || shown?.isTagged == true || tagging?.isActive == true)) return@collect
+                // Not waited for: a server that keeps it hanging mustn't hold up the next title.
+                tagging?.cancel()
+                if (isNew) playing.value = item?.let(::untagged)
+                if (item != null) tagging = launch {
+                    val tagged = tagged(item)
+                    if (state.value.queue.current == item) playing.value = tagged
+                }
             }
         }
     }

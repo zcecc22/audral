@@ -30,6 +30,12 @@ class IndexParserTest {
         <td class="hideable"><time datetime="2024-03-05 06:07:08 &#43;0000 UTC">2024-03-05 06:07:08 &#43;0000 UTC</time></td></tr>"""
 
     @Test
+    fun `an attribute that only ends in href isn't the link`() {
+        val html = """<a data-href="wrong.mp3" href="right.mp3">x</a>"""
+        assertEquals(listOf("right.mp3"), IndexParser.parse(html, java.net.URL("https://a.org/")).map { it.name })
+    }
+
+    @Test
     fun `rclone's folders and files, with exact sizes and dates`() {
         val page = rclone(folderRow("Live%20Album/", "Live Album/"), fileRow("01%20Intro.flac", "01 Intro.flac", 31_415_926))
         assertEquals(

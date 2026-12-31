@@ -9,6 +9,7 @@ import xyz.frentzel.audral.playback.port.AudioOutput
 import xyz.frentzel.audral.playback.port.OutputFactory
 import xyz.frentzel.audral.playback.port.PcmEncoding
 import xyz.frentzel.audral.playback.port.PcmFormat
+import xyz.frentzel.audral.playback.port.UnsupportedFormat
 
 /** What Audral plays, to Android: music. */
 val MusicAttributes: AudioAttributes = AudioAttributes.Builder()
@@ -33,7 +34,7 @@ private class PlatformOutput(override val format: PcmFormat) : AudioOutput {
             4 -> AudioFormat.CHANNEL_OUT_QUAD
             6 -> AudioFormat.CHANNEL_OUT_5POINT1
             8 -> AudioFormat.CHANNEL_OUT_7POINT1_SURROUND
-            else -> throw IOException("Audio with ${format.channels} channels isn't supported")
+            else -> throw UnsupportedFormat("Audio with ${format.channels} channels isn't supported")
         }
         val encoding = when (format.encoding) {
             PcmEncoding.PCM_16 -> AudioFormat.ENCODING_PCM_16BIT
@@ -50,9 +51,11 @@ private class PlatformOutput(override val format: PcmFormat) : AudioOutput {
                 .setBufferSizeInBytes(bytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
-        } catch (e: RuntimeException) {
-            // UnsupportedOperationException or IllegalArgumentException: the phone can't play this format.
-            throw IOException("The phone can't play this format", e)
+        } catch (e: IllegalArgumentException) {
+            throw UnsupportedFormat("The phone can't play this format", e)
+        } catch (e: UnsupportedOperationException) {
+            // Android couldn't make one, whatever the reason: worth another try.
+            throw IOException("The phone's sound output failed", e)
         }
     }
 

@@ -75,6 +75,33 @@ class AudralDatabaseTest {
     }
 
     @Test
+    fun `a huge folder that doesn't fit is left out, not a crash`() = runBlocking {
+        val at = Location(add(), "all")
+        database.listings.save(at, listOf(file))
+        database.listings.save(at, List(40_000) { Entry("A rather long name of a song, as they are, number $it.flac", false, 30_000_000, 1_704_110_400_000) })
+        assertNull(database.listings.get(at))
+    }
+
+    @Test
+    fun `a database of 0_1_2 keeps everything, and its waiting downloads wait for Wi-Fi`() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        context.deleteDatabase("old.db")
+        context.openOrCreateDatabase("old.db", 0, null).use { old ->
+            AudralDatabase.SCHEMA.forEach { old.execSQL(it.replace(Regex("on_metered.*\n"), "")) }
+            old.execSQL("INSERT INTO sources (id, kind, name, root) VALUES (1, 'SERVER', 'Home', 'https://a.org/')")
+            old.execSQL("INSERT INTO downloads (source_id, path, size) VALUES (1, 'a.flac', 10)")
+            old.version = 1
+        }
+        val upgraded = AudralDatabase(context, "old.db")
+        val row = upgraded.downloads.waiting(9).single()
+        assertEquals(10L, row.size)
+        assertEquals(listOf(row), upgraded.downloads.waiting(9, onMetered = false))
+        upgraded.downloads.enqueue(listOf(row.location to file), onMetered = true)
+        assertEquals(1, upgraded.downloads.waiting(9, onMetered = true).size)
+        upgraded.close()
+    }
+
+    @Test
     fun `the queue keeps its order, and duplicates`() = runBlocking {
         val at = Location(add(), "a.flac")
         val items = listOf(QueueItem(5, at, 10, 20), QueueItem(2, at, null, null))

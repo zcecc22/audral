@@ -25,10 +25,13 @@ class DocumentStore(private val resolver: ContentResolver, private val tree: Uri
         child?.takeIf { !it.isFolder && it.size == size }?.let { uri(it.id).toString() }
     }
 
-    override fun part(path: String): DownloadStore.Part = writing {
+    override fun part(path: String, version: String): DownloadStore.Part = writing {
         val folder = folder(path.substringBeforeLast('/', ""), create = true)!!
         val name = safeName(path.substringAfterLast('/'))
-        val id = children(folder)[key(name + PART)]?.id ?: create(folder, "application/octet-stream", name + PART)
+        val wanted = "$name.$version$PART"
+        val (same, others) = parts(folder, name).partition { it.first == key(wanted) }
+        others.forEach { delete(uri(it.second.id)) }
+        val id = same.firstOrNull()?.second?.id ?: create(folder, "application/octet-stream", wanted)
         DocumentPart(folder, name, uri(id))
     }
 
@@ -36,7 +39,13 @@ class DocumentStore(private val resolver: ContentResolver, private val tree: Uri
 
     override fun deletePart(path: String): Unit = writing {
         val folder = folder(path.substringBeforeLast('/', ""), create = false) ?: return@writing
-        children(folder)[key(safeName(path.substringAfterLast('/')) + PART)]?.let { delete(uri(it.id)) }
+        parts(folder, safeName(path.substringAfterLast('/'))).forEach { delete(uri(it.second.id)) }
+    }
+
+    /** The unfinished files for [name], with their names. Audral 0.1.2 and before put no version in them. */
+    private fun parts(folder: String, name: String): List<Pair<String, Child>> {
+        val pattern = Regex(Regex.escape(key(name)) + """(\.[0-9a-f]{8})?""" + Regex.escape(PART))
+        return children(folder).toList().filter { (key, child) -> !child.isFolder && pattern.matches(key) }
     }
 
     private fun delete(document: Uri) {
@@ -131,6 +140,11 @@ class DocumentStore(private val resolver: ContentResolver, private val tree: Uri
             throw NoFolder()
         } catch (_: IllegalArgumentException) {
             throw NoFolder()
+        } catch (e: IllegalStateException) {
+            // How the phone's own provider says that it couldn't make or rename a file.
+            throw IOException("Android couldn't write the file", e)
+        } catch (e: UnsupportedOperationException) {
+            throw IOException("Files can't be written to the download folder. Choose another in Settings", e)
         } catch (e: IOException) {
             throw if ((e.cause as? ErrnoException)?.errno == OsConstants.ENOSPC || e.message?.contains("ENOSPC") == true) NoSpace(e) else e
         }

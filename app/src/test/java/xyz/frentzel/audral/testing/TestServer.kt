@@ -65,6 +65,7 @@ class TestServer(private val login: Login? = null) : Closeable {
         pages[path]?.let {
             val bytes = it.toByteArray()
             exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+            beforeChunk(path, 0)
             exchange.sendResponseHeaders(200, bytes.size.toLong())
             return exchange.responseBody.write(bytes)
         }
@@ -73,6 +74,7 @@ class TestServer(private val login: Login? = null) : Closeable {
         exchange.responseHeaders.add("Last-Modified", file.modified)
         val current = exchange.requestHeaders.getFirst("If-Range").let { it == null || it == file.modified }
         val start = if (range != null && ranges && current) range.removePrefix("bytes=").removeSuffix("-").toInt() else 0
+        if (start > 0 && start >= bytes.size) return plain(416)
         if (start > 0) {
             exchange.responseHeaders.add("Content-Range", "bytes $start-${bytes.size - 1}/${bytes.size}")
             exchange.sendResponseHeaders(206, (bytes.size - start).toLong())

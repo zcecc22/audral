@@ -71,6 +71,7 @@ sealed class SourceException(message: String, cause: Throwable? = null) : IOExce
     class Redirected : SourceException("The server sent Audral to another address")
     class NotAListing : SourceException("The server didn't answer with a folder listing")
     class Changed : SourceException("The file changed on the server")
+    class PhoneFull(cause: Throwable?) : SourceException("There is no space left on the phone", cause)
     class ServerError(val code: Int) : SourceException("The server answered with an error ($code)")
     class Unreachable(cause: Throwable) : SourceException("The server can't be reached", cause)
 

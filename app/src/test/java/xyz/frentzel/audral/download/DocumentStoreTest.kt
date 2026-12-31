@@ -41,6 +41,9 @@ class FilesProvider : DocumentsProvider() {
         lateinit var root: File
     }
 
+    /** As the phone's own provider says that it couldn't. */
+    var broken = false
+
     private val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
     private fun file(id: String) = File(root, id.removePrefix("primary:")).also { if (!it.exists()) throw FileNotFoundException("Missing file for $id") }
     private fun id(file: File) = "primary:" + file.relativeTo(root).path
@@ -60,6 +63,7 @@ class FilesProvider : DocumentsProvider() {
         ParcelFileDescriptor.open(file(documentId), ParcelFileDescriptor.parseMode(mode))
 
     override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
+        if (broken) throw IllegalStateException("Failed to touch $displayName")
         val parent = file(parentDocumentId)
         val taken = parent.list()!!.map { it.lowercase() }
         val name = generateSequence(0) { it + 1 }.map { if (it == 0) displayName else "$displayName ($it)" }.first { it.lowercase() !in taken }
@@ -69,6 +73,7 @@ class FilesProvider : DocumentsProvider() {
     }
 
     override fun renameDocument(documentId: String, displayName: String): String {
+        if (broken) throw IllegalStateException("Failed to rename to $displayName")
         val to = File(file(documentId).parentFile, displayName)
         check(!to.exists() && file(documentId).renameTo(to))
         return id(to)
@@ -105,6 +110,10 @@ class DocumentStoreTest {
     private val music by lazy { File(folder.root, "Music") }
     private val store get() = DocumentStore(resolver, tree)
     private val bytes = testBytes(300_000)
+    private lateinit var provider: FilesProvider
+    private companion object {
+        const val V = "0123abcd"
+    }
 
     @Before
     fun provider() {
@@ -119,9 +128,10 @@ class DocumentStoreTest {
         }
         val files = Robolectric.buildContentProvider(FilesProvider::class.java).create(info).get()
         Robolectric.buildContentProvider(FilesFront::class.java).create("test.files").get().files = files
+        provider = files
     }
 
-    private fun DownloadStore.write(path: String, bytes: ByteArray) = part(path).use { part ->
+    private fun DownloadStore.write(path: String, bytes: ByteArray) = part(path, V).use { part ->
         part.append(bytes, bytes.size)
         part.finish()
     }
@@ -142,15 +152,15 @@ class DocumentStoreTest {
 
     @Test
     fun `goes on with a part, starts one over, and replaces an old file`() {
-        store.part("a/1.flac").use { it.append(bytes, 100_000) }
-        store.part("a/1.flac").use { part ->
+        store.part("a/1.flac", V).use { it.append(bytes, 100_000) }
+        store.part("a/1.flac", V).use { part ->
             assertEquals(100_000, part.length)
             part.append(bytes.copyOfRange(100_000, 300_000), 200_000)
             part.finish()
         }
         assertArrayEquals(bytes, File(music, "a/1.flac").readBytes())
         val newer = testBytes(5_000, 2)
-        store.part("a/1.flac").use { part ->
+        store.part("a/1.flac", V).use { part ->
             part.append(bytes, 9_000)
             part.clear()
             assertEquals(0, part.length)
@@ -163,7 +173,7 @@ class DocumentStoreTest {
 
     @Test
     fun `a part that is no longer wanted goes, also twice`() {
-        val part = store.part("a/1.flac")
+        val part = store.part("a/1.flac", V)
         part.append(bytes, 1_000)
         store.deletePart("a/1.flac")
         part.discard()
@@ -174,12 +184,30 @@ class DocumentStoreTest {
     }
 
     @Test
+    fun `a part of another version goes, a file of a similar name stays`() {
+        store.part("a/1.flac", V).use { it.append(bytes, 1_000) }
+        File(music, "a/1.flac.part").writeBytes(bytes) // As 0.1.2 named it.
+        File(music, "a/1.flac.bak.part").writeBytes(bytes)
+        store.part("a/1.flac", "ffff0000").use { assertEquals(0, it.length) }
+        assertEquals(setOf("1.flac.ffff0000.part", "1.flac.bak.part"), File(music, "a").list()!!.toSet())
+    }
+
+    @Test
     fun `folders that differ only in case are one, every time`() {
         store.write("Live/1.flac", bytes)
         store.write("LIVE/2.flac", bytes)
         store.write("LIVE/3.flac", bytes)
         assertEquals(listOf("Live"), music.list()!!.toList())
         assertNotNull(store.find("live/3.flac", 300_000))
+    }
+
+    @Test
+    fun `a file Android refuses to make or rename is an error, not a crash`() {
+        val part = store.part("a/1.flac", V)
+        provider.broken = true
+        assertThrows(java.io.IOException::class.java) { part.finish() }
+        assertThrows(java.io.IOException::class.java) { store.part("a/2.flac", V) }
+        assertThrows(java.io.IOException::class.java) { store.part("b/1.flac", V) }
     }
 
     @Test

@@ -71,11 +71,21 @@ class ListingDao(private val db: AudralDatabase) {
     }
 
     suspend fun save(at: Location, entries: List<Entry>) = db.write(LISTINGS) { d ->
+        val text = encodeEntries(entries)
+        // Android reads rows of at most 2 MB back. Some 15,000 entries in one folder are more.
+        if (text.length > MAX_CHARS || text.toByteArray().size > MAX_CHARS) {
+            d.delete(LISTINGS, "source_id = ? AND path = ?", args(at.sourceId, at.path))
+            return@write
+        }
         d.execSQL(
             // Nothing to do if the source was removed while its folder was being listed.
             "INSERT OR REPLACE INTO listings (source_id, path, entries) SELECT id, ?, ? FROM sources WHERE id = ?",
-            arrayOf<Any>(at.path, encodeEntries(entries), at.sourceId),
+            arrayOf<Any>(at.path, text, at.sourceId),
         )
+    }
+
+    private companion object {
+        const val MAX_CHARS = 1_500_000
     }
 
     private fun encodeEntries(entries: List<Entry>) = JSONArray().apply {
@@ -125,15 +135,17 @@ class QueueDao(private val db: AudralDatabase) {
 class DownloadDao(private val db: AudralDatabase) {
     private fun row(c: Cursor) = DownloadRow(
         c.getLong(0), Location(c.getLong(1), c.getString(2)), c.longOrNull(3), c.longOrNull(4),
-        DownloadState.valueOf(c.getString(5)), c.getString(6), c.getString(7),
+        DownloadState.valueOf(c.getString(5)), c.getString(6), c.getString(7), c.getInt(8) != 0,
     )
 
-    private val select = "SELECT id, source_id, path, size, modified, state, document_uri, error FROM downloads"
+    private val select = "SELECT id, source_id, path, size, modified, state, document_uri, error, on_metered FROM downloads"
 
     fun observeAll(): Flow<List<DownloadRow>> = db.observe(DOWNLOADS) { d -> d.rawQuery("$select ORDER BY id", null).all(::row) }
 
-    suspend fun waiting(limit: Int): List<DownloadRow> = db.read { d ->
-        d.rawQuery("$select WHERE state = 'WAITING' ORDER BY id LIMIT ?", args(limit)).all(::row)
+    /** The first to go, of all or of those that may, or may not, use a metered network. */
+    suspend fun waiting(limit: Int, onMetered: Boolean? = null): List<DownloadRow> = db.read { d ->
+        val which = onMetered?.let { " AND on_metered = " + if (it) 1 else 0 }.orEmpty()
+        d.rawQuery("$select WHERE state = 'WAITING'$which ORDER BY id LIMIT ?", args(limit)).all(::row)
     }
 
     suspend fun get(at: Location): DownloadRow? = db.read { d ->
@@ -142,14 +154,14 @@ class DownloadDao(private val db: AudralDatabase) {
 
     /**
      * Queues [files]. One already queued, failed or of another version waits (again); one already here
-     * in the same version stays as it is.
+     * in the same version stays as it is. [onMetered] is the user's answer for these files alone.
      */
-    suspend fun enqueue(files: List<Pair<Location, Entry>>) = db.write(DOWNLOADS) { d ->
+    suspend fun enqueue(files: List<Pair<Location, Entry>>, onMetered: Boolean = false) = db.write(DOWNLOADS) { d ->
         d.compileStatement(
             """
-            INSERT INTO downloads (source_id, path, size, modified) SELECT id, ?, ?, ? FROM sources WHERE id = ?
+            INSERT INTO downloads (source_id, path, size, modified, on_metered) SELECT id, ?, ?, ?, ? FROM sources WHERE id = ?
             ON CONFLICT (source_id, path) DO UPDATE SET
-                size = excluded.size, modified = excluded.modified, state = 'WAITING', error = NULL
+                size = excluded.size, modified = excluded.modified, state = 'WAITING', error = NULL, on_metered = excluded.on_metered
             WHERE state != 'DONE' OR size IS NOT excluded.size OR modified IS NOT excluded.modified
             """.trimIndent(),
         ).use { insert ->
@@ -158,7 +170,8 @@ class DownloadDao(private val db: AudralDatabase) {
                 insert.bindString(1, location.path)
                 entry.size?.let { insert.bindLong(2, it) }
                 entry.modified?.let { insert.bindLong(3, it) }
-                insert.bindLong(4, location.sourceId)
+                insert.bindLong(4, if (onMetered) 1 else 0)
+                insert.bindLong(5, location.sourceId)
                 insert.executeUpdateDelete()
             }
         }

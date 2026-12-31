@@ -19,6 +19,7 @@ import xyz.frentzel.audral.playback.port.PcmEncoding
 import xyz.frentzel.audral.playback.port.PcmFormat
 import xyz.frentzel.audral.playback.port.TrackDecoder
 import xyz.frentzel.audral.playback.port.TrackInfo
+import xyz.frentzel.audral.playback.port.UnsupportedFormat
 import xyz.frentzel.audral.source.ByteSource
 import xyz.frentzel.audral.source.Location
 import xyz.frentzel.audral.testing.testBytes
@@ -135,7 +136,10 @@ class PlaybackEngineTest {
     private val engine = PlaybackEngine(
         open = { item -> Source(item.id).also { opened += item.id } },
         decoders = { Decoder(it as Source) },
-        outputs = { format -> Output(format).also { outputs += it } },
+        outputs = { format ->
+            if (format.channels == 3) throw UnsupportedFormat("3 channels")
+            Output(format).also { outputs += it }
+        },
     )
 
     @After fun release() = engine.release()
@@ -429,6 +433,58 @@ class PlaybackEngineTest {
         engine.setPlaying(true)
         waitFor("sound") { engine.state.value.playing && !engine.state.value.buffering }
         assertTrue(engine.state.value.positionUs >= 1_000_000)
+    }
+
+    @Test
+    fun `a track the phone can't play is skipped, like a broken one`() {
+        val first = track(1, 5_000)
+        track(2, 300, PcmFormat(44_100, 3, PcmEncoding.PCM_16))
+        val third = track(3, 5_000)
+        engine.play(queue(1, 2, 3))
+        hearAll()
+        assertEquals(3L, current)
+        assertEquals(2, outputs.size)
+        assertTrue(heard.size() >= first.pcm.size + third.pcm.size)
+    }
+
+    @Test
+    fun `a track picked in a shuffled queue leaves none of the others out`() {
+        for (id in 1L..8) track(id, 5_000)
+        val queue = queue(1, 2, 3, 4, 5, 6, 7, 8).withOrder(PlayOrder.SHUFFLE, kotlin.random.Random(1))
+        engine.play(queue)
+        hear(100)
+        // Far down the order it plays in.
+        val picked = generateSequence(queue) { q -> q.next?.let { q.at(it.id) } }.last().current!!.id
+        engine.skipTo(picked)
+        waitFor("the pick") { current == picked }
+        hearAll()
+        assertEquals((1L..8).toSet(), opened.toSet())
+    }
+
+    @Test
+    fun `removing the last track while it plays stops, and doesn't play the one before`() {
+        for (id in 1L..2) track(id, 100_000)
+        engine.play(queue(1, 2).at(2))
+        hear(100)
+        engine.edit { it.minus(2) }
+        waitFor("the queue") { engine.state.value.queue.items.size == 1 }
+        assertFalse(engine.state.value.playing)
+        assertEquals(1L, current)
+        assertEquals(setOf(2L), opened.toSet())
+    }
+
+    @Test
+    fun `changing a queue that isn't playing opens nothing`() {
+        for (id in 1L..3) track(id, 100_000)
+        engine.edit { it.plus(queue(1, 2, 3).items, next = false) }
+        waitFor("the queue") { engine.state.value.queue.items.size == 3 }
+        engine.edit { it.minus(1) }
+        waitFor("the queue") { current == 2L }
+        Thread.sleep(100)
+        assertEquals(emptyList<Long>(), opened.toList())
+        engine.setPlaying(true)
+        hear(100)
+        assertEquals(2L, opened.first())
     }
 
     private companion object {

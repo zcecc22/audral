@@ -18,12 +18,16 @@ class FileStore(private val root: File) : DownloadStore {
     /** Full once this many bytes were written. */
     @Volatile var capacity = Long.MAX_VALUE
 
+    /** The next file that is whole can't be put in its place. */
+    @Volatile var failFinish = false
+
     override fun find(path: String, size: Long): String? = File(root, path).takeIf { it.isFile && it.length() == size }?.path
 
-    override fun part(path: String): DownloadStore.Part {
+    override fun part(path: String, version: String): DownloadStore.Part {
         val whole = File(root, path)
-        val part = File(root, "$path.part")
+        val part = File(root, "$path.$version.part")
         whole.parentFile!!.mkdirs()
+        parts(path).filter { it != part }.forEach(File::delete)
         return object : DownloadStore.Part {
             private val out = FileOutputStream(part, true)
             override var length = part.length()
@@ -46,6 +50,10 @@ class FileStore(private val root: File) : DownloadStore {
 
             override fun finish(): String {
                 close()
+                if (failFinish) {
+                    failFinish = false
+                    throw java.io.IOException("busy")
+                }
                 whole.delete()
                 check(part.renameTo(whole))
                 return whole.path
@@ -56,7 +64,11 @@ class FileStore(private val root: File) : DownloadStore {
     }
 
     override fun deletePart(path: String) {
-        File(root, "$path.part").delete()
+        parts(path).forEach(File::delete)
+    }
+
+    fun parts(path: String): List<File> = File(root, path).let { whole ->
+        whole.parentFile?.listFiles().orEmpty().filter { it.name.startsWith(whole.name + ".") && it.name.endsWith(".part") }
     }
 
     override fun delete(uri: String) {

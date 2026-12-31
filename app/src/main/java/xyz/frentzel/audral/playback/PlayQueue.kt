@@ -39,6 +39,15 @@ data class PlayQueue(
 
     fun at(id: Long): PlayQueue = items.indexOfFirst { it.id == id }.let { if (it < 0) this else copy(index = it) }
 
+    /** The item [id], picked by hand. Shuffled, it moves up to now, so what it would have skipped still comes. */
+    fun picked(id: Long): PlayQueue {
+        val current = current?.id
+        if (order != PlayOrder.SHUFFLE || id == current || id !in shuffled) return at(id)
+        val rest = shuffled - id
+        val here = rest.indexOf(current) + 1
+        return copy(shuffled = rest.take(here) + id + rest.drop(here)).at(id)
+    }
+
     fun withOrder(order: PlayOrder, random: Random = Random): PlayQueue = copy(
         order = order,
         shuffled = if (order == PlayOrder.SHUFFLE) shuffle(items, random) else emptyList(),

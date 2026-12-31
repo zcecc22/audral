@@ -57,7 +57,8 @@ class LocalSource(private val resolver: ContentResolver, private val tree: Uri) 
                         ),
                     )
                 }
-            }.sortedWith(EntryOrder)
+            // Some apps' storage allows two of one name. A path can only mean one of them.
+            }.distinctBy { entry -> entry.name }.sortedWith(EntryOrder)
         }
     }
 

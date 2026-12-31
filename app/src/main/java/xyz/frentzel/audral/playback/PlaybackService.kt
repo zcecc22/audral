@@ -59,7 +59,8 @@ class PlaybackService : Service() {
                         player.setPlaying(false)
                         // Play has to ask again: during a call the answer is no.
                         focused = false
-                        resumeOnFocus = wasPlaying
+                        // Two in a row, as an alarm and then a call: still from before the first.
+                        resumeOnFocus = resumeOnFocus || wasPlaying
                     }
                     AudioManager.AUDIOFOCUS_LOSS -> {
                         focused = false

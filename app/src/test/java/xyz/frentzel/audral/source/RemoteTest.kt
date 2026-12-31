@@ -231,6 +231,41 @@ class RemoteTest {
         }
     }
 
+    @Test(timeout = 10_000)
+    fun `a seek while the server is away gives up too, without storming it`() {
+        val held = CountDownLatch(1)
+        server.files[entry.name] = TestServer.File(bytes)
+        server.beforeChunk = { _, sent -> if (sent > 100_000) held.await() }
+        val stream = RemoteStream(server.http(), entry.name, entry.size, folder.newFile(), {}, {}, patienceMs = 300)
+        stream.reader()!!.use { source ->
+            source.readAt(0, ByteArray(10), 0, 10)
+            server.failWith = 503
+            // Lets the JVM's read return; Android's returns by itself when the connection is cut.
+            thread { Thread.sleep(50); held.countDown() }
+            assertThrows(SourceException.ServerError::class.java) { source.readAt(2_500_000, ByteArray(10), 0, 10) }
+        }
+        assertTrue("${server.requests.size} requests", server.requests.size < 10)
+    }
+
+    @Test(timeout = 10_000)
+    fun `a full phone is named, not blamed on the server`() {
+        server.files[entry.name] = TestServer.File(bytes)
+        val stream = RemoteStream(server.http(), entry.name, entry.size, java.io.File("/dev/full"), {}, {}, patienceMs = 1_000)
+        stream.reader()!!.use { source ->
+            val error = assertThrows(SourceException::class.java) { source.readAt(0, ByteArray(10), 0, 10) }
+            assertTrue(error.message!!, "space" in error.message!!)
+        }
+    }
+
+    @Test
+    fun `streams on after Android cleared the cache`() {
+        server.files[entry.name] = TestServer.File(bytes)
+        val dir = java.io.File(folder.root, "streams")
+        val cache = StreamCache(dir)
+        dir.deleteRecursively()
+        cache.open(server.http(), entry.name, entry).use { assertArrayEquals(bytes, it.readAll()) }
+    }
+
     @Test
     fun `drops the least recently played files beyond the limit`() {
         val cache = cache(max = 5_000_000)

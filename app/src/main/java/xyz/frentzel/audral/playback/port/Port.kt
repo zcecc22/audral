@@ -62,7 +62,11 @@ interface AudioOutput : Closeable {
     fun flush()
 }
 
+/** The phone can't play samples like these: another track may do better. */
+class UnsupportedFormat(message: String, cause: Throwable? = null) : IOException(message, cause)
+
 fun interface OutputFactory {
+    /** Throws [UnsupportedFormat] if it is the format's fault. */
     @Throws(IOException::class)
     fun open(format: PcmFormat): AudioOutput
 }

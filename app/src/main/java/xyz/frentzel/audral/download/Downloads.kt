@@ -15,6 +15,8 @@ data class DownloadRow(
     val state: DownloadState,
     val documentUri: String?,
     val error: String?,
+    /** Whether it may use a metered network, or waits for one that isn't. */
+    val onMetered: Boolean = false,
 )
 
 /** Where downloaded files go. Blocking. */
@@ -23,14 +25,17 @@ interface DownloadStore {
     @Throws(IOException::class)
     fun find(path: String, size: Long): String?
 
-    /** The unfinished file for [path], as an earlier attempt left it or empty. */
+    /**
+     * The unfinished file for [version] of [path], as an earlier attempt left it or empty. One of another
+     * version is deleted: going on with it would make a mix of two files.
+     */
     @Throws(IOException::class)
-    fun part(path: String): Part
+    fun part(path: String, version: String): Part
 
     @Throws(IOException::class)
     fun delete(uri: String)
 
-    /** Deletes the unfinished file for [path], if there is one. */
+    /** Deletes the unfinished file for [path], of any version, if there is one. */
     @Throws(IOException::class)
     fun deletePart(path: String)
 

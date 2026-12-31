@@ -120,7 +120,8 @@ fun FolderScreen(container: AppContainer, at: Location, open: (Screen) -> Unit, 
 
     var working by remember { mutableStateOf<String?>(null) }
     var plan by remember { mutableStateOf<DownloadPlan?>(null) }
-    var selection by remember { mutableStateOf<List<Pair<Location, Entry>>>(emptyList()) }
+    // Names, and saved: Android may restart the app under the folder picker.
+    var toDownload by rememberSaveable { mutableStateOf(emptyList<String>()) }
 
     /** Without a network, what isn't on the phone is left out: skipping past it would end the music early. */
     fun playable(files: List<Pair<Location, Entry>>, alsoKeep: Entry? = null): List<Pair<Location, Entry>> {
@@ -144,7 +145,8 @@ fun FolderScreen(container: AppContainer, at: Location, open: (Screen) -> Unit, 
     fun prepare() = scope.launch {
         working = "Looking through the folders…"
         try {
-            plan = container.downloads.plan(selection)
+            val known = entries ?: library.remembered(at) ?: library.list(at)
+            plan = container.downloads.plan(known.filter { it.name in toDownload }.map { at.child(it.name) to it })
         } catch (e: IOException) {
             error = e.message
         } finally {
@@ -169,7 +171,7 @@ fun FolderScreen(container: AppContainer, at: Location, open: (Screen) -> Unit, 
         playSelected = { gather("Opening the folders…", it) { files -> container.player.play(playable(files)) } },
         addSelected = { gather("Opening the folders…", it) { files -> container.player.add(playable(files), next = false) } },
         downloadSelected = {
-            selection = it
+            toDownload = it.map { (_, entry) -> entry.name }
             if (container.prefs.downloadFolder.value == null) pickDownloads() else prepare()
         },
     )

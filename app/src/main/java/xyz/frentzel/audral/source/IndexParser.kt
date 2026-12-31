@@ -18,7 +18,7 @@ import java.util.Locale
  * word, so a name that isn't a plain file name ("..", or one with a slash in it) is dropped too.
  */
 object IndexParser {
-    private val LINK = Regex("""<a\s[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')""", RegexOption.IGNORE_CASE)
+    private val LINK = Regex("""<a\s[^>]*?(?<![\w-])href\s*=\s*(?:"([^"]*)"|'([^']*)')""", RegexOption.IGNORE_CASE)
     private val SCHEME = Regex("""^[A-Za-z][A-Za-z0-9+.-]*:""")
     private val RCLONE_SIZE = Regex("""<size>(\d{1,18})</size>""")
     private val RCLONE_TIME = Regex("""<time datetime="(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)[^"]*(?:\+|&#43;)0000""")

@@ -7,7 +7,6 @@ import android.content.Context
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Environment
-import android.os.PersistableBundle
 import android.os.StatFs
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
@@ -71,8 +70,7 @@ class DownloadManager(
     }
 
     suspend fun enqueue(plan: DownloadPlan, onMetered: Boolean) {
-        rows.enqueue(plan.files)
-        prefs.downloadOnMetered = onMetered
+        rows.enqueue(plan.files, onMetered)
         resume()
     }
 
@@ -84,7 +82,7 @@ class DownloadManager(
     fun pause(because: String? = null) {
         stopped.value = because
         prefs.setDownloadsPaused(true)
-        scheduler().cancel(JOB)
+        JOBS.keys.forEach(scheduler()::cancel)
     }
 
     suspend fun resume() {
@@ -99,20 +97,23 @@ class DownloadManager(
      * else brings the queue back.
      */
     suspend fun schedule() {
-        if (prefs.downloadsPaused.value || rows.waiting(limit = 1).isEmpty()) return
-        val onMetered = prefs.downloadOnMetered
+        scheduler().cancel(OLD_JOB)
+        if (prefs.downloadsPaused.value) return
+        for ((job, onMetered) in JOBS) if (rows.waiting(limit = 1, onMetered).isNotEmpty()) schedule(job, onMetered)
+    }
+
+    private fun schedule(job: Int, onMetered: Boolean) {
         val network = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .apply { if (!onMetered) addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) }
             .build()
         val scheduler = scheduler()
-        // Scheduling it again would stop the one running. Its network request can't be compared: Android adds to it.
-        if (scheduler.getPendingJob(JOB)?.extras?.getBoolean(ON_METERED) == onMetered) return
+        // Scheduling it again would stop the one running.
+        if (scheduler.getPendingJob(job) != null) return
         scheduler.schedule(
-            JobInfo.Builder(JOB, ComponentName(context, DownloadJob::class.java))
+            JobInfo.Builder(job, ComponentName(context, DownloadJob::class.java))
                 .setUserInitiated(true)
                 .setRequiredNetwork(network)
-                .setExtras(PersistableBundle().apply { putBoolean(ON_METERED, onMetered) })
                 .build(),
         )
     }
@@ -128,7 +129,7 @@ class DownloadManager(
                 try {
                     row.documentUri?.let(store::delete)
                     // One being fetched is cleaned up by the runner, which still has it open.
-                    if (row.state != DownloadState.DONE && !runner.isFetching(row.id)) store.deletePart(runner.pathOf(row.location))
+                    if (row.state != DownloadState.DONE && !runner.isFetching(row.location)) store.deletePart(runner.pathOf(row.location))
                 } catch (_: IOException) {
                     // Out of reach, like an SD card taken out. It is no longer Audral's.
                 }
@@ -151,8 +152,14 @@ class DownloadManager(
         }
     }
 
-    private companion object {
-        const val JOB = 1
-        const val ON_METERED = "on_metered"
+    companion object {
+        /**
+         * Two jobs, by whether they may use a metered network: Android starts and stops each with the
+         * network it needs, so a file that waits for Wi-Fi isn't taken along by one that doesn't.
+         */
+        val JOBS = mapOf(2 to true, 3 to false)
+
+        /** The only one, for both, up to 0.1.2. */
+        private const val OLD_JOB = 1
     }
 }

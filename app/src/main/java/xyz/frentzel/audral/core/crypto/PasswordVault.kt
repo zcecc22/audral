@@ -8,6 +8,7 @@ import android.security.keystore.KeyProperties.PURPOSE_ENCRYPT
 import java.security.GeneralSecurityException
 import java.security.Key
 import java.security.KeyStore
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.spec.GCMParameterSpec
@@ -59,6 +60,8 @@ class KeystorePasswordVault : PasswordVault {
         }
     } catch (_: GeneralSecurityException) {
         null
+    } catch (_: ProviderException) {
+        null // The Keystore itself failed.
     }
 
     private companion object {

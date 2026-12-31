@@ -10,6 +10,7 @@ import xyz.frentzel.audral.playback.port.AudioOutput
 import xyz.frentzel.audral.playback.port.DecoderFactory
 import xyz.frentzel.audral.playback.port.OutputFactory
 import xyz.frentzel.audral.playback.port.TrackInfo
+import xyz.frentzel.audral.playback.port.UnsupportedFormat
 import xyz.frentzel.audral.source.ByteSource
 
 /** Why an item didn't play. */
@@ -110,7 +111,7 @@ class PlaybackEngine(
     }
 
     fun skipTo(id: Long) = post {
-        queue = queue.at(id)
+        queue = queue.picked(id)
         error = null
         failures = 0
         playing = true
@@ -146,6 +147,7 @@ class PlaybackEngine(
     /** Edits the queue. What plays goes on, unless it was taken out. */
     fun edit(change: (PlayQueue) -> PlayQueue) = post {
         val before = queue.current
+        val wasLast = queue.next == null
         queue = change(queue)
         val item = queue.current
         when {
@@ -153,7 +155,12 @@ class PlaybackEngine(
                 playing = false
                 stop()
             }
-            before?.id != item.id -> start(0)
+            before?.id != item.id -> if (playing && !wasLast) start(0) else {
+                // Paused, nothing is opened; and what comes before the last track was heard already.
+                playing = false
+                stop()
+                seekShownUs = 0
+            }
             // The track being written behind the current one is no longer the next.
             writer.let { it != null && it.item.id != item.id && it.item.id != queue.next?.id } -> start(position())
         }
@@ -176,6 +183,9 @@ class PlaybackEngine(
         while (!released) {
             val busy = try {
                 step()
+            } catch (e: UnsupportedFormat) {
+                writer?.let { itemFailed(it.item, e) }
+                false
             } catch (e: IOException) {
                 outputFailed(e)
                 false
