@@ -27,8 +27,13 @@ class FilesProvider : DocumentsProvider() {
     /** Every write finds the phone full. */
     var full = false
 
+    /** As an SD card's file system: dots at the end of a name are ignored, and not kept. */
+    var dropsDots = false
+
+    private fun kept(path: String) = if (dropsDots) path.split('/').joinToString("/") { it.trimEnd('.') } else path
+
     private val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
-    private fun file(id: String) = File(root, id.removePrefix("primary:")).also { if (!it.exists()) throw FileNotFoundException("Missing file for $id") }
+    private fun file(id: String) = File(root, kept(id.removePrefix("primary:"))).also { if (!it.exists()) throw FileNotFoundException("Missing file for $id") }
     private fun id(file: File) = "primary:" + file.relativeTo(root).path
 
     override fun onCreate() = true
@@ -53,10 +58,11 @@ class FilesProvider : DocumentsProvider() {
         val parent = file(parentDocumentId)
         @Suppress("NAME_SHADOWING") val displayName = trimmed(displayName)
         val taken = parent.list()!!.map { it.lowercase() }
-        val name = generateSequence(0) { it + 1 }.map { if (it == 0) displayName else "$displayName ($it)" }.first { it.lowercase() !in taken }
-        val made = File(parent, name)
+        val name = generateSequence(0) { it + 1 }.map { if (it == 0) displayName else "$displayName ($it)" }.first { kept(it).lowercase() !in taken }
+        val made = File(parent, kept(name))
         check(if (mimeType == Document.MIME_TYPE_DIR) made.mkdir() else made.createNewFile())
-        return id(made)
+        // The id has the name as it was asked for.
+        return "$parentDocumentId/$name"
     }
 
     /** Android takes the middle out of a name of more than 255 bytes. */

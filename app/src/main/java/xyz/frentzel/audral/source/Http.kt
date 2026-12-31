@@ -153,6 +153,7 @@ fun serverAddress(typed: String): String? {
         return null
     }
     if (url.protocol != "https" || url.host.isNullOrBlank() || url.host.any { it.isWhitespace() }) return null
+    if (url.port != -1 && url.port !in 1..65_535) return null
     if (url.userInfo != null || url.query != null || url.ref != null) return null
     val path = encodePath(decode(url.path)).trim('/')
     val port = if (url.port == -1 || url.port == url.defaultPort) "" else ":${url.port}"

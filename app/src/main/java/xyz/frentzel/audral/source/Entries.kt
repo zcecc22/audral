@@ -48,8 +48,8 @@ internal fun compareNatural(a: String, b: String): Int {
     return if (rest != 0) rest else a.compareTo(b)
 }
 
-/** Without what is hidden by its name, such as the "._01 Song.flac" macOS leaves beside each file. */
-internal fun List<Entry>.shown(): List<Entry> = filterNot { it.name.startsWith('.') }
+/** Without what is hidden by its name, such as the "._01 Song.flac" macOS leaves beside each file. "...And Justice for All" isn't. */
+internal fun List<Entry>.shown(): List<Entry> = filterNot { it.name.startsWith('.') && !it.name.startsWith("..") }
 
 /** What a folder shows: its folders and audio files. */
 fun List<Entry>.browsable(): List<Entry> = filter { it.isFolder || isAudio(it.name) }

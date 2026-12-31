@@ -18,6 +18,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import xyz.frentzel.audral.source.Entry
 import xyz.frentzel.audral.source.LocalSource
 import xyz.frentzel.audral.source.SourceException
 import xyz.frentzel.audral.testing.FilesProvider
@@ -178,6 +179,28 @@ class DocumentStoreTest {
         store.part("a/$name", V).close()
         store.deletePart("a/$name")
         assertEquals(listOf(name), File(music, "a").list()!!.toList())
+    }
+
+    @Test
+    fun `a folder whose last dot an SD card drops is found again`() {
+        provider.dropsDots = true
+        val uri = store.write("Home/R.E.M./1.flac", bytes)
+        store.write("Home/R.E.M./2.flac", bytes)
+        assertEquals(listOf("R.E.M"), File(music, "Home").list()!!.toList())
+        assertNotNull(store.find("Home/R.E.M./1.flac", 300_000))
+        assertTrue(Entry("R.E.M.", true) in store.list("Home"))
+        assertTrue(Entry("1.flac", false) in store.list("Home/R.E.M."))
+        store.delete(uri)
+        assertNull(store.find("Home/R.E.M./1.flac", 300_000))
+    }
+
+    @Test
+    fun `where both names can be, a last dot tells them apart`() {
+        store.write("a/Vol/1.flac", testBytes(10, 1))
+        store.write("a/Vol./1.flac", bytes)
+        store.write("a/Vol./2.flac", bytes)
+        assertEquals(setOf("Vol", "Vol."), File(music, "a").list()!!.toSet())
+        assertEquals(2, File(music, "a/Vol.").list()!!.size)
     }
 
     @Test

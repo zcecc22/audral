@@ -89,10 +89,11 @@ class DownloadRunner(
             }
             val before = fetched.value[row.id] ?: 0
             try {
-                val uri = fetch(row, store, version)
-                // Removed while it was being fetched, or queued in another version: nothing should be left of it.
-                if (isWanted(row)) downloads.setDone(row.id, uri)
-                else withContext(Dispatchers.IO) { store.delete(uri) }
+                val file = fetch(row, store, version)
+                // Removed while it was being fetched, or queued in another version: nothing should be left of it,
+                // but what was on the phone before is the user's.
+                if (isWanted(row)) downloads.setDone(row.id, file.uri)
+                else if (file.isNew) withContext(Dispatchers.IO) { store.delete(file.uri) }
                 return
             } catch (e: CancellationException) {
                 throw e
@@ -127,10 +128,13 @@ class DownloadRunner(
 
     private class Removed : IOException()
 
-    private suspend fun fetch(row: DownloadRow, store: DownloadStore, version: Version): String = withContext(Dispatchers.IO) {
+    /** A whole file; [isNew] if the phone had none before. */
+    private class Fetched(val uri: String, val isNew: Boolean)
+
+    private suspend fun fetch(row: DownloadRow, store: DownloadStore, version: Version): Fetched = withContext(Dispatchers.IO) {
         val path = pathOf(row.location)
         // Not for a changed file: the row still has the old one's address.
-        if (row.size != null && row.documentUri == null) store.find(path, row.size)?.let { return@withContext it }
+        if (row.size != null && row.documentUri == null) store.find(path, row.size)?.let { return@withContext Fetched(it, isNew = false) }
         val http = http(row.location.sourceId)
         store.part(path, "%08x".format(Locale.ROOT, "${row.size} ${row.modified}".hashCode())).use { part ->
             // More than there should be is another version's.
@@ -162,7 +166,7 @@ class DownloadRunner(
                     watcher.cancel()
                 }
             }
-            part.finish()
+            Fetched(part.finish(), isNew = row.documentUri == null)
         }
     }
 

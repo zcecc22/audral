@@ -133,6 +133,12 @@ class LibraryTest {
     }
 
     @Test
+    fun `a name that begins with an ellipsis isn't hidden`() = runBlocking {
+        server.pages[""] = """<a href="...And%20Justice%20for%20All/">x</a><a href=".Trash/">x</a><a href="...Baby.mp3">x</a>"""
+        assertEquals(listOf("...And Justice for All", "...Baby.mp3"), library.list(Location(id, "")).map { it.name })
+    }
+
+    @Test
     fun `two servers of one name don't share a folder, and a new name changes nothing`() = runBlocking {
         val other = database.sources.save(Source(0, SourceKind.SERVER, "home", "https://b.org/"), null)
         assertEquals("Home", library.folderOf(id))

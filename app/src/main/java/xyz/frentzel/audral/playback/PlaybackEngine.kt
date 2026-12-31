@@ -75,6 +75,9 @@ class PlaybackEngine(
     private var draining = false
     private var failures = 0
 
+    /** The queue has played to its end, and nothing since. */
+    private var ended = false
+
     /** The first of the tracks that have failed one after the other, and how far it had been heard. */
     private class Stall(val error: PlaybackError, val positionUs: Long)
 
@@ -105,6 +108,8 @@ class PlaybackEngine(
         if (value && queue.current != null && writer == null) {
             error = null
             failures = 0
+            // Added since the end, it hasn't been heard yet.
+            queue.next?.takeIf { ended }?.let { queue = queue.at(it.id) }
             start(seekShownUs)
         }
         playing = value && queue.current != null
@@ -305,7 +310,8 @@ class PlaybackEngine(
         playing = false
         stop()
         closeOutput()
-        seekShownUs = 0 // Play starts the last track over.
+        seekShownUs = 0 // Play starts the last track over, unless one was added.
+        ended = true
     }
 
     /** Opens the next track early: at once if this one no longer needs the network, else near its end. */
@@ -353,6 +359,7 @@ class PlaybackEngine(
         TrackReader(item, positionUs, { open(item) }, decoders, onProgress = { if (commands.isEmpty()) commands.offer {} })
 
     private fun stop() {
+        ended = false
         flush()
         writer?.close()
         writer = null

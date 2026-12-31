@@ -26,12 +26,15 @@ class Copy(val uri: String, val isFolder: Boolean, val size: Long)
 
 /** What a music folder has of one folder of a server, as it is there now, by [key] of the name. */
 class OnPhone(internal val copies: Map<String, Copy> = emptyMap()) {
-    fun find(entry: Entry): Copy? = copies[key(safeName(entry.name))]?.takeIf { it.isFolder == entry.isFolder }
+    fun find(entry: Entry): Copy? = key(safeName(entry.name)).let { copies[it] ?: copies[withoutDots(it)] }?.takeIf { it.isFolder == entry.isFolder }
     operator fun contains(entry: Entry): Boolean = find(entry) != null
 }
 
 /** Android's storage doesn't tell upper case from lower: "Live" is there if "live" is. */
 internal fun key(name: String) = name.lowercase()
+
+/** A name as an SD card's file system keeps it. */
+internal fun withoutDots(name: String) = name.trimEnd('.')
 
 /** Where downloaded files go. Blocking. */
 interface DownloadStore {

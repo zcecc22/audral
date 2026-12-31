@@ -352,6 +352,18 @@ class DownloadRunnerTest {
     }
 
     @Test
+    fun `one that was on the phone all along stays, also if it is removed that moment`() {
+        val bytes = serve("a.flac")
+        file("a.flac").apply { parentFile!!.mkdirs() }.writeBytes(bytes)
+        enqueue("a.flac")
+        val removing = object : DownloadStore by store {
+            override fun find(path: String, size: Long) = store.find(path, size).also { runBlocking { downloads.remove(listOf(row("a.flac")!!.id)) } }
+        }
+        runBlocking { withTimeout(20_000) { runner.run { removing } } }
+        assertArrayEquals(bytes, file("a.flac").readBytes())
+    }
+
+    @Test
     fun `one removed while the server is away leaves nothing behind`() {
         serve("a.flac")
         enqueue("a.flac")

@@ -83,10 +83,26 @@ class DocumentStore(private val resolver: ContentResolver, private val tree: Uri
         folders[path]?.let { return it }
         val parent = folder(path.substringBeforeLast('/', ""), create) ?: return null
         val name = safeName(path.substringAfterLast('/'))
-        val id = children(parent)[key(name)]?.takeIf { it.isFolder }?.id
+        val id = child(parent, name)?.takeIf { it.isFolder }?.id
             ?: if (create) create(parent, Document.MIME_TYPE_DIR, name) else return null
         folders[path] = id
         return id
+    }
+
+    private fun child(parent: String, name: String): Child? {
+        val children = children(parent)
+        // An SD card's file system drops the dots at a name's end, as in "R.E.M.", but still finds it with them.
+        return children[key(name)] ?: children[withoutDots(key(name))]?.takeIf { exists(if (parent.endsWith(':')) parent + name else "$parent/$name") }
+    }
+
+    private fun exists(id: String): Boolean = try {
+        resolver.query(uri(id), arrayOf(Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { it.moveToFirst() } == true
+    } catch (_: FileNotFoundException) {
+        false
+    } catch (_: IllegalArgumentException) {
+        false
+    } catch (_: SecurityException) {
+        false // An id this storage never gave.
     }
 
     private fun children(id: String): Map<String, Child> {

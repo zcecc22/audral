@@ -110,7 +110,7 @@ class IndexParserTest {
         assertEquals("https://media.example.org/", serverAddress(" media.example.org "))
         assertEquals("https://media.example.org/my%20music/", serverAddress("https://Media.example.org:443/my music"))
         assertEquals("https://media.example.org:8443/a/", serverAddress("https://media.example.org:8443/a/"))
-        for (wrong in listOf("http://media.example.org", "", "https://", "https://user:pass@x.org/", "ftp://x.org", "https://x.org/?a=b", "not an address"))
+        for (wrong in listOf("http://media.example.org", "", "https://", "https://user:pass@x.org/", "ftp://x.org", "https://x.org/?a=b", "https://x.org:99999/", "https://x.org:0/", "not an address"))
             assertNull(wrong, serverAddress(wrong))
     }
 

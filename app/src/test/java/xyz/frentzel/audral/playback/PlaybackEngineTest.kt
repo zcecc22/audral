@@ -390,6 +390,25 @@ class PlaybackEngineTest {
     }
 
     @Test
+    fun `after the end, play goes on with a track added since, else starts the last one over`() {
+        track(1, 1_000)
+        val second = track(2, 30_000).pcm
+        engine.play(queue(1))
+        hearAll()
+        engine.setPlaying(true)
+        hearAll()
+        assertEquals(1L, current)
+        engine.add(queue(2).items, next = true)
+        waitFor("the edit") { engine.state.value.queue.items.size == 2 }
+        assertEquals(1L, current)
+        heard.reset()
+        engine.setPlaying(true)
+        hear(1_000)
+        assertEquals(2L, current)
+        assertHeard(second.copyOf(4_000))
+    }
+
+    @Test
     fun `removing the current track goes on with the next, and clearing stops`() {
         track(1, 100_000)
         track(2, 100_000)
