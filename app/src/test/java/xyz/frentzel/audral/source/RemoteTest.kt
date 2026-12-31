@@ -162,6 +162,13 @@ class RemoteTest {
     }
 
     @Test
+    fun `a file that changed since it was listed plays as it is now`() {
+        val now = testBytes(2_000_000, 7)
+        server.files[entry.name] = TestServer.File(now)
+        cache().open(server.http(), entry.name, entry).use { assertArrayEquals(now, it.readAll()) }
+    }
+
+    @Test
     fun `two readers share one stream, and each can close alone`() {
         server.files[entry.name] = TestServer.File(bytes)
         val cache = cache()

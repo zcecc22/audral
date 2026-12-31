@@ -30,7 +30,7 @@ internal fun DownloadDialog(plan: DownloadPlan, metered: Boolean, onDismiss: () 
         confirmButton = {
             when {
                 nothing -> TextButton(onDismiss) { Text("OK") }
-                metered -> TextButton({ onDownload(false) }) { Text("Wait for Wi-Fi") }
+                metered -> TextButton({ onDownload(false) }, enabled = !tooBig) { Text("Wait for Wi-Fi") }
                 else -> TextButton({ onDownload(false) }, enabled = !tooBig) { Text("Download") }
             }
         },

@@ -51,9 +51,9 @@ class SourceDao(private val db: AudralDatabase) {
         }
         if (source.id == 0L) d.insertOrThrow(SOURCES, null, values)
         else source.id.also { id ->
+            // Another address is another tree; a new name or password isn't.
+            d.delete(LISTINGS, "source_id = ? AND NOT EXISTS (SELECT 1 FROM sources WHERE id = ? AND root = ?)", args(id, id, source.root))
             d.updateWithOnConflict(SOURCES, values, "id = ?", args(id), android.database.sqlite.SQLiteDatabase.CONFLICT_ABORT)
-            // Another address is another tree.
-            d.delete(LISTINGS, "source_id = ?", args(id))
         }
     }
 

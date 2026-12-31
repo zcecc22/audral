@@ -71,6 +71,9 @@ data class PlayQueue(
         return copy(items = left, index = left.indexOfFirst { it.id == following?.id }, shuffled = shuffled - id)
     }
 
+    /** The item [id], [by] places down. By id, as the caller's idea of the order can be a moment old. */
+    fun shifted(id: Long, by: Int): PlayQueue = items.indexOfFirst { it.id == id }.let { if (it < 0) this else moved(it, it + by) }
+
     fun moved(from: Int, to: Int): PlayQueue {
         if (from !in items.indices || to !in items.indices || from == to) return this
         val current = current?.id

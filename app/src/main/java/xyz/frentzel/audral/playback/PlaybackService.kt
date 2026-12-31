@@ -45,6 +45,7 @@ class PlaybackService : Service() {
     private var focused = false
     private var resumeOnFocus = false
     private var ending: Job? = null
+    private var lastStart = 0
 
     private val focus by lazy {
         // Notifications lower the music by themselves; only what takes the sound away comes here.
@@ -56,6 +57,8 @@ class PlaybackService : Service() {
                     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                         val wasPlaying = player.state.value.playing
                         player.setPlaying(false)
+                        // Play has to ask again: during a call the answer is no.
+                        focused = false
                         resumeOnFocus = wasPlaying
                     }
                     AudioManager.AUDIOFOCUS_LOSS -> {
@@ -108,6 +111,7 @@ class PlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStart = startId
         // Every startForegroundService has to be answered, also when it is up already.
         startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         // The play command itself may still be on its way to the engine.
@@ -139,12 +143,13 @@ class PlaybackService : Service() {
         ending?.cancel()
         ending = scope.launch {
             delay(LINGER_MS)
-            stopSelf()
+            // Not if another start is on its way: Android ends the app for leaving that one unanswered.
+            stopSelf(lastStart)
         }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!player.state.value.playing) stopSelf()
+        if (!player.state.value.playing) stopSelf(lastStart)
     }
 
     override fun onDestroy() {

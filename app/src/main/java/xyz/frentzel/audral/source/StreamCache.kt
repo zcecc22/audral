@@ -28,16 +28,26 @@ class StreamCache(private val dir: File, private val maxBytes: Long = 1L shl 30)
         val file = File(dir, name(http, path, entry))
         synchronized(this) {
             streams[file]?.reader()?.let { return it }
-            if (file.exists()) {
-                file.setLastModified(System.currentTimeMillis())
-                inUse += file
-                return WholeFile(file)
-            }
+            if (file.exists()) return whole(file)
             val partial = File.createTempFile("stream", PARTIAL, dir)
             val stream = RemoteStream(http, path, entry.size, partial, { keep(partial, file) }, { release(it, partial, file) })
             streams[file] = stream
             return stream.reader()!!
         }
+    }
+
+    /** The file, if all of it is here already. */
+    @Synchronized
+    fun kept(http: Http, path: String, entry: Entry): ByteSource? {
+        val file = File(dir, name(http, path, entry))
+        streams[file]?.reader()?.let { if (it.isComplete) return it else it.close() }
+        return if (file.exists()) whole(file) else null
+    }
+
+    private fun whole(file: File): ByteSource {
+        file.setLastModified(System.currentTimeMillis())
+        inUse += file
+        return WholeFile(file)
     }
 
     // The file stays open across this: a new name on disk doesn't disturb whoever is reading it.
@@ -250,6 +260,8 @@ internal class RemoteStream(
         val answer = http.get(path, offset = start, ifRange = synchronized(lock) { validator })
         synchronized(lock) {
             if (closed) return answer.close().let { false }
+            // Nothing read yet: the listing was old, and this is how big the file is now.
+            if (validator == null && filled.isEmpty && answer.total != null) total = answer.total
             // The size decides too: a server without either header can still be caught changing it.
             val changed = (validator != null && answer.validator != validator) ||
                 (total != null && answer.total != null && answer.total != total)
@@ -309,6 +321,8 @@ internal class RemoteStream(
 /** Which bytes of a file are there: separate, sorted `[start, end)` ranges. */
 internal class Ranges {
     private val list = ArrayList<LongRange>() // last is inclusive
+
+    val isEmpty: Boolean get() = list.isEmpty()
 
     fun add(start: Long, end: Long) {
         var from = start

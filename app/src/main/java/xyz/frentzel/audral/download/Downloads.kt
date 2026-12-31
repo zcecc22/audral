@@ -30,6 +30,10 @@ interface DownloadStore {
     @Throws(IOException::class)
     fun delete(uri: String)
 
+    /** Deletes the unfinished file for [path], if there is one. */
+    @Throws(IOException::class)
+    fun deletePart(path: String)
+
     interface Part : Closeable {
         val length: Long
 

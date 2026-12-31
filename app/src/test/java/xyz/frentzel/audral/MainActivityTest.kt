@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,5 +32,15 @@ class MainActivityTest {
         rule.onNodeWithText("Test Connection").assertIsDisplayed()
         rule.activityRule.scenario.recreate()
         rule.onNodeWithText("Test Connection").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a form that was left opens empty the next time`() {
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("Add Server").assertIsDisplayed() }.isSuccess }
+        rule.onNodeWithText("Add Server").performClick()
+        rule.onNodeWithText("Address").performTextInput("https://old.example.org/")
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("Add Server").performClick()
+        rule.onNodeWithText("https://old.example.org/").assertDoesNotExist()
     }
 }

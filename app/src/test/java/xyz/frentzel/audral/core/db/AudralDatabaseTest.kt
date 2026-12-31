@@ -44,6 +44,16 @@ class AudralDatabaseTest {
     }
 
     @Test
+    fun `renaming a server keeps its folders for offline, another address doesn't`() = runBlocking {
+        val id = add()
+        database.listings.save(Location(id, ""), listOf(file))
+        database.sources.save(server("Renamed").copy(id = id), null)
+        assertEquals(listOf(file), database.listings.get(Location(id, "")))
+        database.sources.save(server("Renamed", "https://b.org/").copy(id = id), null)
+        assertNull(database.listings.get(Location(id, "")))
+    }
+
+    @Test
     fun `an address is only there once`() = runBlocking<Unit> {
         add()
         val other = add(server("Other", "https://b.org/"))

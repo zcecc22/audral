@@ -77,7 +77,7 @@ internal fun PlayerContent(
     seek: (Long) -> Unit,
     skipTo: (Long) -> Unit,
     remove: (Long) -> Unit,
-    move: (Int, Int) -> Unit,
+    move: (id: Long, by: Int) -> Unit,
     clear: () -> Unit,
     setOrder: (PlayOrder) -> Unit,
 ) {
@@ -101,7 +101,7 @@ internal fun PlayerContent(
                 QueueRow(
                     item, isCurrent = index == queue.index,
                     onClick = { skipTo(item.id) }, onRemove = { remove(item.id) },
-                    onMove = { by -> move(index, index + by) },
+                    onMove = { by -> move(item.id, by) },
                     modifier = Modifier.animateItem(),
                 )
             }

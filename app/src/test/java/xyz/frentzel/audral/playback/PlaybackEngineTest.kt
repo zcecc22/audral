@@ -5,6 +5,7 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -43,13 +44,13 @@ class PlaybackEngineTest {
     private val closed = CopyOnWriteArrayList<Long>()
 
     private inner class Source(val id: Long) : ByteSource {
-        @Volatile var isClosed = false
+        private val shut = AtomicBoolean()
         override val size get() = tracks[id]!!.pcm.size.toLong()
         override val isComplete = true
         override fun readAt(position: Long, buffer: ByteArray, offset: Int, length: Int): Int {
             val track = tracks[id]!!
             while (position >= track.gateAt && track.gate.count > 0) {
-                if (isClosed) throw IOException("closed")
+                if (shut.get()) throw IOException("closed")
                 Thread.sleep(1)
             }
             if (position >= track.pcm.size) return -1
@@ -59,8 +60,8 @@ class PlaybackEngineTest {
         }
 
         override fun close() {
-            if (!isClosed) closed += id
-            isClosed = true
+            // The engine and the decoding thread may both close it, at once.
+            if (shut.compareAndSet(false, true)) closed += id
         }
     }
 
@@ -173,7 +174,9 @@ class PlaybackEngineTest {
         assertTrue(heard.toByteArray().drop(pcm.size).all { it == 0.toByte() })
         assertEquals(1, outputs.size)
         assertEquals(3L, current)
-        waitFor("everything to be closed") { closed.sorted() == listOf(1L, 2L, 3L) }
+        waitFor("everything to be closed") { closed.size >= 3 }
+        Thread.sleep(50)
+        assertEquals("opened $opened", listOf(1L, 2L, 3L), closed.sorted())
     }
 
     @Test
@@ -315,13 +318,12 @@ class PlaybackEngineTest {
     fun `gives up when nothing plays, and play tries again`() {
         for (id in 1L..9) track(id, 100).broken = true
         engine.play(PlayQueue(queue(1, 2, 3, 4, 5, 6, 7, 8, 9).items, 0))
-        waitFor("the end") { !engine.state.value.playing && engine.state.value.error?.item?.id == 5L }
-        assertEquals(5L, engine.state.value.error?.item?.id)
+        waitFor("the end") { !engine.state.value.playing && engine.state.value.error?.item?.id == 1L }
         tracks.values.forEach { it.broken = false }
         engine.setPlaying(true)
         waitFor("sound") { !engine.state.value.buffering && engine.state.value.playing }
         assertNull(engine.state.value.error)
-        assertEquals(5L, current)
+        assertEquals(1L, current)
     }
 
     @Test
@@ -396,6 +398,37 @@ class PlaybackEngineTest {
         engine.setPlaying(true)
         hear(1_000)
         assertHeard(pcm.copyOfRange(44_100 * 4, 45_100 * 4))
+    }
+
+    @Test
+    fun `a restored queue opens nothing until it is played`() {
+        track(1, 200_000)
+        engine.play(queue(1), positionUs = 1_000_000, playing = false)
+        waitFor("the queue") { engine.state.value.positionUs == 1_000_000L }
+        Thread.sleep(100)
+        assertEquals("on a server, that would be the whole track", emptyList<Long>(), opened.toList())
+    }
+
+    @Test
+    fun `when nothing plays any more, stays where the music stopped`() {
+        // As when the network goes in the middle of the first track.
+        val first = track(1, 100_000).apply { gate = CountDownLatch(1); gateAt = 200_000 }
+        for (id in 2L..9) track(id, 100).broken = true
+        engine.play(queue(1, 2, 3, 4, 5, 6, 7, 8, 9))
+        hear(50_000)
+        waitFor("buffering") { engine.state.value.buffering }
+        first.broken = true
+        first.gate.countDown()
+        waitFor("the end") {
+            outputs.last().hear(100)
+            !engine.state.value.playing
+        }
+        assertEquals(1L, current)
+        assertTrue("${engine.state.value.positionUs}", engine.state.value.positionUs >= 1_000_000)
+        first.broken = false
+        engine.setPlaying(true)
+        waitFor("sound") { engine.state.value.playing && !engine.state.value.buffering }
+        assertTrue(engine.state.value.positionUs >= 1_000_000)
     }
 
     private companion object {

@@ -33,8 +33,15 @@ import xyz.frentzel.audral.feature.settings.SettingsScreen
 @Composable
 fun AudralApp(container: AppContainer, asked: Screen?, onShown: () -> Unit, askForNotifications: () -> Unit) {
     var stack by rememberSaveable { mutableStateOf(emptyList<Screen>()) }
-    val open: (Screen) -> Unit = { stack = stack.push(it) }
-    val back: () -> Unit = { stack = stack.dropLast(1) }
+    // Keeps where each folder was scrolled to while others are above it.
+    val saved = rememberSaveableStateHolder()
+    fun show(next: List<Screen>) {
+        // What was left opens fresh the next time: a form empty, a folder at its top.
+        (stack - next.toSet()).forEach(saved::removeState)
+        stack = next
+    }
+    val open: (Screen) -> Unit = { show(stack.push(it)) }
+    val back: () -> Unit = { show(stack.dropLast(1)) }
     BackHandler(enabled = stack.isNotEmpty(), onBack = back)
     LaunchedEffect(asked) {
         if (asked != null) {
@@ -46,8 +53,6 @@ fun AudralApp(container: AppContainer, asked: Screen?, onShown: () -> Unit, askF
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = { if (stack.lastOrNull() != Screen.Player) PlayerBar(container.player, onOpen = { open(Screen.Player) }) },
     ) { padding ->
-        // Keeps where each folder was scrolled to while others are above it.
-        val saved = rememberSaveableStateHolder()
         AnimatedContent(
             stack.lastOrNull(),
             Modifier.fillMaxSize().padding(padding),

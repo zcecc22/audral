@@ -20,6 +20,9 @@ class RemoteSource(private val http: Http, private val cache: StreamCache) : Mus
 
     override fun open(path: String, entry: Entry): ByteSource = cache.open(http, path, entry)
 
+    /** The file from the cache, if it was streamed in full before. */
+    fun kept(path: String, entry: Entry): ByteSource? = cache.kept(http, path, entry)
+
     private companion object {
         /** A folder of 10,000 files is about 10 MB of rclone's HTML. */
         const val MAX_PAGE = 32 * 1024 * 1024

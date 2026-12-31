@@ -55,6 +55,10 @@ class FileStore(private val root: File) : DownloadStore {
         }
     }
 
+    override fun deletePart(path: String) {
+        File(root, "$path.part").delete()
+    }
+
     override fun delete(uri: String) {
         File(uri).delete()
     }

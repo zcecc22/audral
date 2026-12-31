@@ -34,7 +34,7 @@ class AppContainer(context: Context) {
     val downloads by lazy {
         DownloadManager(
             context, library, database.downloads, prefs,
-            DownloadRunner(database.downloads, library::http, { id -> database.sources.get(id)?.name ?: "Server" }),
+            DownloadRunner(database.downloads, library::http, library::folderOf),
         )
     }
     val player by lazy {

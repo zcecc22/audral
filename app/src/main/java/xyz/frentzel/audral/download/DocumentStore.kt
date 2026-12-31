@@ -21,20 +21,27 @@ class DocumentStore(private val resolver: ContentResolver, private val tree: Uri
 
     override fun find(path: String, size: Long): String? = writing {
         val folder = folder(path.substringBeforeLast('/', ""), create = false) ?: return@writing null
-        val child = children(folder)[safeName(path.substringAfterLast('/'))]
+        val child = children(folder)[key(safeName(path.substringAfterLast('/')))]
         child?.takeIf { !it.isFolder && it.size == size }?.let { uri(it.id).toString() }
     }
 
     override fun part(path: String): DownloadStore.Part = writing {
         val folder = folder(path.substringBeforeLast('/', ""), create = true)!!
         val name = safeName(path.substringAfterLast('/'))
-        val id = children(folder)[name + PART]?.id ?: create(folder, "application/octet-stream", name + PART)
+        val id = children(folder)[key(name + PART)]?.id ?: create(folder, "application/octet-stream", name + PART)
         DocumentPart(folder, name, uri(id))
     }
 
-    override fun delete(uri: String): Unit = writing {
+    override fun delete(uri: String): Unit = writing { delete(uri.toUri()) }
+
+    override fun deletePart(path: String): Unit = writing {
+        val folder = folder(path.substringBeforeLast('/', ""), create = false) ?: return@writing
+        children(folder)[key(safeName(path.substringAfterLast('/')) + PART)]?.let { delete(uri(it.id)) }
+    }
+
+    private fun delete(document: Uri) {
         try {
-            DocumentsContract.deleteDocument(resolver, uri.toUri())
+            DocumentsContract.deleteDocument(resolver, document)
         } catch (_: FileNotFoundException) {
             // Gone already.
         } catch (_: IllegalArgumentException) {
@@ -49,7 +56,7 @@ class DocumentStore(private val resolver: ContentResolver, private val tree: Uri
         folders[path]?.let { return it }
         val parent = folder(path.substringBeforeLast('/', ""), create) ?: return null
         val name = safeName(path.substringAfterLast('/'))
-        val id = children(parent)[name]?.takeIf { it.isFolder }?.id
+        val id = children(parent)[key(name)]?.takeIf { it.isFolder }?.id
             ?: if (create) create(parent, Document.MIME_TYPE_DIR, name) else return null
         folders[path] = id
         return id
@@ -60,7 +67,7 @@ class DocumentStore(private val resolver: ContentResolver, private val tree: Uri
         val cursor = resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id), columns, null, null, null) ?: throw NoFolder()
         return cursor.use {
             buildMap {
-                while (it.moveToNext()) put(it.getString(1).orEmpty(), Child(it.getString(0), it.getString(2) == Document.MIME_TYPE_DIR, it.getLong(3)))
+                while (it.moveToNext()) put(key(it.getString(1).orEmpty()), Child(it.getString(0), it.getString(2) == Document.MIME_TYPE_DIR, it.getLong(3)))
             }
         }
     }
@@ -94,13 +101,13 @@ class DocumentStore(private val resolver: ContentResolver, private val tree: Uri
 
         override fun discard(): Unit = writing {
             close()
-            DocumentsContract.deleteDocument(resolver, uri)
+            delete(uri)
         }
 
         override fun finish(): String = writing {
             channel.force(false)
             close()
-            children(folder)[name]?.let { DocumentsContract.deleteDocument(resolver, uri(it.id)) }
+            children(folder)[key(name)]?.let { DocumentsContract.deleteDocument(resolver, uri(it.id)) }
             (DocumentsContract.renameDocument(resolver, uri, name) ?: uri).toString()
         }
 
@@ -112,6 +119,9 @@ class DocumentStore(private val resolver: ContentResolver, private val tree: Uri
 
     private companion object {
         const val PART = ".part"
+
+        /** Android's storage doesn't tell upper case from lower: "Live" is there if "live" is. */
+        fun key(name: String) = name.lowercase()
 
         fun <T> writing(block: () -> T): T = try {
             block()

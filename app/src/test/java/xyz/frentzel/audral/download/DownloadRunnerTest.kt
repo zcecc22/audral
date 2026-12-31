@@ -95,6 +95,20 @@ class DownloadRunnerTest {
     }
 
     @Test
+    fun `resumes also when the listing's date isn't the server's to the second`() {
+        // nginx lists minutes.
+        val bytes = serve("a.flac", 2_000_000)
+        server.files["a.flac"]!!.modified = "Mon, 01 Jan 2024 12:00:42 GMT"
+        enqueue("a.flac", 2_000_000)
+        runBlocking { downloads.enqueue(listOf(Location(source, "b.flac") to Entry("b.flac", false))) }
+        val undated = serve("b.flac", 2_000_000)
+        server.cutAfter = 300_000
+        run()
+        assertArrayEquals(bytes, file("a.flac").readBytes())
+        assertArrayEquals(undated, file("b.flac").readBytes())
+    }
+
+    @Test
     fun `stopping keeps the part, and the next run finishes it`() {
         val bytes = serve("a.flac", 1_000_000)
         enqueue("a.flac", 1_000_000)

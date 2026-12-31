@@ -1,6 +1,7 @@
 package xyz.frentzel.audral.source
 
 import android.content.ContentResolver
+import android.content.Intent
 import android.net.Uri
 import androidx.core.net.toUri
 import java.io.IOException
@@ -11,6 +12,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Semaphore
@@ -19,7 +21,9 @@ import kotlinx.coroutines.withContext
 import xyz.frentzel.audral.core.crypto.PasswordVault
 import xyz.frentzel.audral.core.db.AudralDatabase
 import xyz.frentzel.audral.core.net.NetworkState
+import xyz.frentzel.audral.download.DownloadRow
 import xyz.frentzel.audral.download.DownloadState
+import xyz.frentzel.audral.download.safeName
 
 /**
  * Every source, and which copy of a file to use: the downloaded one if there is one, online too. Keeps
@@ -75,6 +79,7 @@ class Library(
     fun open(at: Location, entry: Entry): ByteSource = runBlocking {
         val (source, reader) = source(at.sourceId)
         if (source.kind == SourceKind.SERVER) openDownloaded(at)?.let { return@runBlocking it }
+        if (reader is RemoteSource) reader.kept(at.path, entry)?.let { return@runBlocking it }
         requireNetwork(source)
         reader.open(at.path, entry)
     }
@@ -90,6 +95,29 @@ class Library(
         } catch (_: SourceException) {
             null // The SD card is out, or access to the folder was withdrawn: the server still has it.
         }
+    }
+
+    /** Which of these downloads were deleted with another app. They are no longer downloaded. */
+    suspend fun forgetDeleted(rows: List<DownloadRow>): Set<Long> = withContext(Dispatchers.IO) {
+        val gone = rows.filter { row ->
+            try {
+                LocalByteSource.open(resolver, checkNotNull(row.documentUri).toUri()).close()
+                false
+            } catch (_: SourceException.NotFound) {
+                true
+            } catch (_: SourceException) {
+                false
+            }
+        }.map { it.id }.toSet()
+        if (gone.isNotEmpty()) database.downloads.remove(gone)
+        gone
+    }
+
+    /** The folder a server's downloads go to. Of two servers with one name, the later has its number added. */
+    suspend fun folderOf(sourceId: Long): String {
+        val servers = sources.first().filter { it.kind == SourceKind.SERVER }
+        val name = safeName(servers.find { it.id == sourceId }?.name ?: "Server")
+        return if (servers.any { it.id < sourceId && safeName(it.name).equals(name, ignoreCase = true) }) "$name ($sourceId)" else name
     }
 
     private fun requireNetwork(source: Source) {
@@ -142,6 +170,10 @@ class Library(
     suspend fun remove(source: Source) {
         database.sources.delete(source.id)
         opened.remove(source.id)
+        if (source.kind == SourceKind.SERVER) return
+        // Not if it is the download folder too: that one is also written to.
+        val held = resolver.persistedUriPermissions.find { it.uri == source.root.toUri() }
+        if (held != null && !held.isWritePermission) resolver.releasePersistableUriPermission(held.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
     /** Lists the root of a server not saved yet, to see that its address and login work. */

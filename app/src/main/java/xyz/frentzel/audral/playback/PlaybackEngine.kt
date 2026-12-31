@@ -73,6 +73,11 @@ class PlaybackEngine(
     /** The last track is written, and playing out. */
     private var draining = false
     private var failures = 0
+
+    /** The first of the tracks that have failed one after the other, and how far it had been heard. */
+    private class Stall(val error: PlaybackError, val positionUs: Long)
+
+    private var stall: Stall? = null
     private var error: PlaybackError? = null
 
     /** The position to show until something is heard again. */
@@ -84,13 +89,15 @@ class PlaybackEngine(
 
     // Commands, from any thread.
 
-    /** Replaces the queue and starts at its current item. */
+    /** Replaces the queue and starts at its current item. Not [playing], nothing is opened: from a server that is a download. */
     fun play(queue: PlayQueue, positionUs: Long = 0, playing: Boolean = true) = post {
         this.queue = queue
         this.playing = playing
         error = null
         failures = 0
-        start(positionUs)
+        if (playing) return@post start(positionUs)
+        stop()
+        seekShownUs = positionUs
     }
 
     fun setPlaying(value: Boolean) = post {
@@ -215,6 +222,7 @@ class PlaybackEngine(
         writtenFrames += taken / out.format.frameBytes
         chunkOffset += taken
         failures = 0
+        stall = null
         if (chunkOffset < samples.size) return false
         chunk = null
         return true
@@ -264,6 +272,7 @@ class PlaybackEngine(
     }
 
     private fun finished() {
+        hear() // The queue may be a track behind, if this thread was held up.
         // One may have been added since the last track was written.
         val next = queue.next
         if (next != null) {
@@ -352,17 +361,23 @@ class PlaybackEngine(
 
     /** Goes on with the next track, as foobar2000 does, unless nothing seems to work. */
     private fun itemFailed(item: QueueItem, cause: IOException) {
+        val heard = if (segments.isEmpty() || current()?.item?.id == item.id) position() else 0
         queue = queue.at(item.id)
-        failures++
+        val failed = PlaybackError(item, cause.message ?: "This file can't be played")
+        if (failures++ == 0) stall = Stall(failed, heard)
         val next = queue.next?.takeIf { it.id != item.id && failures < MAX_FAILURES }
-        error = PlaybackError(item, cause.message ?: "This file can't be played")
+        error = failed
         if (next != null && playing) {
             queue = queue.at(next.id)
             start(0)
         } else {
+            // More likely the network than all of the files: play goes on from where the music stopped.
+            val back = stall ?: Stall(failed, heard)
+            queue = queue.at(back.error.item.id)
+            error = back.error
             playing = false
             stop()
-            seekShownUs = 0
+            seekShownUs = back.positionUs
         }
     }
 

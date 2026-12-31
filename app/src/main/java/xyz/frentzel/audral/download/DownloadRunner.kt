@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 import xyz.frentzel.audral.core.db.DownloadDao
 import xyz.frentzel.audral.source.Download
 import xyz.frentzel.audral.source.Http
+import xyz.frentzel.audral.source.Location
 import xyz.frentzel.audral.source.SourceException
 
 /**
@@ -42,6 +43,14 @@ class DownloadRunner(
     /** Bytes so far of the downloads under way, by [DownloadRow.id]. */
     val progress: StateFlow<Map<Long, Long>> = fetched
 
+    private val taken = Collections.newSetFromMap(ConcurrentHashMap<Long, Boolean>())
+
+    /** Whether the download [id] is being fetched right now. */
+    fun isFetching(id: Long): Boolean = id in taken
+
+    /** Where a download goes, under the download folder. */
+    suspend fun pathOf(at: Location): String = safeName(folderOf(at.sourceId)) + "/" + at.path
+
     /** Runs until nothing waits. Throws [NoSpace] or [NoFolder] when no download can go on. */
     suspend fun run(store: DownloadStore) = one.withLock { fetchAll(store) }
 
@@ -49,7 +58,6 @@ class DownloadRunner(
     private val one = Mutex()
 
     private suspend fun fetchAll(store: DownloadStore) = coroutineScope {
-        val taken = Collections.newSetFromMap(ConcurrentHashMap<Long, Boolean>())
         repeat(AT_ONCE) {
             launch {
                 while (true) {
@@ -68,10 +76,11 @@ class DownloadRunner(
 
     private suspend fun download(row: DownloadRow, store: DownloadStore) {
         var attempt = 0
+        val version = Version()
         while (true) {
             val before = fetched.value[row.id] ?: 0
             try {
-                val uri = fetch(row, store)
+                val uri = fetch(row, store, version)
                 // Removed while it was being fetched: then nothing should be left of it.
                 if (downloads.get(row.location)?.id == row.id) downloads.setDone(row.id, uri)
                 else withContext(Dispatchers.IO) { store.delete(uri) }
@@ -99,21 +108,26 @@ class DownloadRunner(
         }
     }
 
+    /** What the server calls the version of the file being fetched. Surer than a listing's date, which nginx rounds to minutes. */
+    private class Version(var validator: String? = null)
+
     private class Removed : IOException()
 
-    private suspend fun fetch(row: DownloadRow, store: DownloadStore): String = withContext(Dispatchers.IO) {
-        val path = safeName(folderOf(row.location.sourceId)) + "/" + row.location.path
+    private suspend fun fetch(row: DownloadRow, store: DownloadStore, version: Version): String = withContext(Dispatchers.IO) {
+        val path = pathOf(row.location)
         // Not for a changed file: the row still has the old one's address.
         if (row.size != null && row.documentUri == null) store.find(path, row.size)?.let { return@withContext it }
         val http = http(row.location.sourceId)
         store.part(path).use { part ->
             // More than there should be is another version's.
             if (row.size != null && part.length > row.size) part.clear()
-            // Without a date there is no telling whose part it is.
-            if (row.modified == null) part.clear()
+            val ifRange = version.validator ?: row.modified?.let(::httpDate)
+            // Without either there is no telling whose part it is.
+            if (ifRange == null) part.clear()
             if (row.size == null || part.length < row.size || part.length == 0L) {
-                // The date says whose part this is: if it is another file by now, the whole of it comes.
-                http.get(row.location.path, offset = part.length, ifRange = row.modified?.let(::httpDate)).use { answer ->
+                // This says whose part this is: if it is another file by now, the whole of it comes.
+                http.get(row.location.path, offset = part.length, ifRange = ifRange).use { answer ->
+                    version.validator = answer.validator
                     // Reading blocks: closing the connection is what makes a cancelled read return.
                     val watcher = launch {
                         try {

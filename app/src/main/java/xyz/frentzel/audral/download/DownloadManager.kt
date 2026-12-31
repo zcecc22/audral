@@ -7,6 +7,7 @@ import android.content.Context
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Environment
+import android.os.PersistableBundle
 import android.os.StatFs
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
@@ -54,9 +55,12 @@ class DownloadManager(
 
     suspend fun plan(selection: List<Pair<Location, Entry>>): DownloadPlan {
         val files = library.walk(selection) { isAudio(it) || isCover(it) }
-        val missing = files.filter { (at, entry) ->
-            rows.get(at).let { it == null || it.state != DownloadState.DONE || it.size != entry.size || it.modified != entry.modified }
+        val here = files.mapNotNull { (at, entry) ->
+            rows.get(at)?.takeIf { it.state == DownloadState.DONE && it.size == entry.size && it.modified == entry.modified }
         }
+        val deleted = library.forgetDeleted(here)
+        val kept = here.filter { it.id !in deleted }.map { it.location }.toSet()
+        val missing = files.filter { (at, _) -> at !in kept }
         return DownloadPlan(
             files = missing,
             alreadyHere = files.size - missing.size,
@@ -96,17 +100,19 @@ class DownloadManager(
      */
     suspend fun schedule() {
         if (prefs.downloadsPaused.value || rows.waiting(limit = 1).isEmpty()) return
+        val onMetered = prefs.downloadOnMetered
         val network = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .apply { if (!prefs.downloadOnMetered) addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) }
+            .apply { if (!onMetered) addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) }
             .build()
         val scheduler = scheduler()
-        // Scheduling it again would stop the one running.
-        if (scheduler.getPendingJob(JOB)?.requiredNetwork == network) return
+        // Scheduling it again would stop the one running. Its network request can't be compared: Android adds to it.
+        if (scheduler.getPendingJob(JOB)?.extras?.getBoolean(ON_METERED) == onMetered) return
         scheduler.schedule(
             JobInfo.Builder(JOB, ComponentName(context, DownloadJob::class.java))
                 .setUserInitiated(true)
                 .setRequiredNetwork(network)
+                .setExtras(PersistableBundle().apply { putBoolean(ON_METERED, onMetered) })
                 .build(),
         )
     }
@@ -118,9 +124,11 @@ class DownloadManager(
         rows.remove(gone.map { it.id })
         val store = store() ?: return
         withContext(Dispatchers.IO) {
-            for (row in gone) row.documentUri?.let {
+            for (row in gone) {
                 try {
-                    store.delete(it)
+                    row.documentUri?.let(store::delete)
+                    // One being fetched is cleaned up by the runner, which still has it open.
+                    if (row.state != DownloadState.DONE && !runner.isFetching(row.id)) store.deletePart(runner.pathOf(row.location))
                 } catch (_: IOException) {
                     // Out of reach, like an SD card taken out. It is no longer Audral's.
                 }
@@ -145,5 +153,6 @@ class DownloadManager(
 
     private companion object {
         const val JOB = 1
+        const val ON_METERED = "on_metered"
     }
 }

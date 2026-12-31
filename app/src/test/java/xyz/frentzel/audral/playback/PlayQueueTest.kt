@@ -75,5 +75,7 @@ class PlayQueueTest {
         assertEquals(listOf(1L, 3L, 4L, 2L), moved.ids)
         assertEquals(2L, moved.current?.id)
         assertEquals(queue(4), queue(4).moved(0, 4))
+        // Two steps of one drag, the second before the screen has seen the first.
+        assertEquals(listOf(2L, 3L, 1L, 4L), queue(4).shifted(1, 1).shifted(1, 1).ids)
     }
 }

@@ -107,7 +107,7 @@ class Player(
     fun previous() = engine.previous()
     fun seekTo(positionUs: Long) = engine.seekTo(positionUs)
     fun remove(id: Long) = engine.edit { it.minus(id) }
-    fun move(from: Int, to: Int) = engine.edit { it.moved(from, to) }
+    fun move(id: Long, by: Int) = engine.edit { it.shifted(id, by) }
     fun clear() = engine.edit { PlayQueue(order = it.order) }
 
     fun setOrder(order: PlayOrder) {

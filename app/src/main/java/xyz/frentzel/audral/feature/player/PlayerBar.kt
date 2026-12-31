@@ -80,7 +80,8 @@ internal fun StatusLine(state: PlayerState, modifier: Modifier = Modifier, maxLi
     val text = when {
         error != null && error.item.id != state.queue.current?.id -> "Skipped ${error.item.location.name}: ${error.message}"
         error != null -> error.message
-        info == null -> if (state.playing) "Opening…" else "Stopped"
+        info == null && state.playing -> "Opening…"
+        info == null -> if (state.positionUs > 0) "Paused at ${formatTime(state.positionUs)}" else "Stopped"
         state.buffering && state.positionUs > 0 -> "Waiting for the server… ${formatTime(state.positionUs)}"
         else -> "${formatTime(state.positionUs)} / ${formatTime(info.durationUs)} | ${formatInfo(info)}"
     }
