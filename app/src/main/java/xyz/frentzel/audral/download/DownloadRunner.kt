@@ -81,15 +81,17 @@ class DownloadRunner(
     private suspend fun download(row: DownloadRow, store: DownloadStore) {
         var attempt = 0
         val version = Version()
+        // Now: with its server removed, nothing would tell any more where its part is.
+        val path = pathOf(row.location)
         while (true) {
             if (!isWanted(row)) {
                 // Removed between two attempts: whoever removed it left the part to this one.
-                if (downloads.get(row.location) == null) withContext(Dispatchers.IO) { store.deletePart(pathOf(row.location)) }
+                if (downloads.get(row.location) == null) withContext(Dispatchers.IO) { store.deletePart(path) }
                 return
             }
             val before = fetched.value[row.id] ?: 0
             try {
-                val file = fetch(row, store, version)
+                val file = fetch(row, path, store, version)
                 // Removed while it was being fetched, or queued in another version: nothing should be left of it,
                 // but what was on the phone before is the user's.
                 if (isWanted(row)) downloads.setDone(row.id, file.uri)
@@ -131,8 +133,7 @@ class DownloadRunner(
     /** A whole file; [isNew] if the phone had none before. */
     private class Fetched(val uri: String, val isNew: Boolean)
 
-    private suspend fun fetch(row: DownloadRow, store: DownloadStore, version: Version): Fetched = withContext(Dispatchers.IO) {
-        val path = pathOf(row.location)
+    private suspend fun fetch(row: DownloadRow, path: String, store: DownloadStore, version: Version): Fetched = withContext(Dispatchers.IO) {
         // Not for a changed file: the row still has the old one's address.
         if (row.size != null && row.documentUri == null) store.find(path, row.size)?.let { return@withContext Fetched(it, isNew = false) }
         val http = http(row.location.sourceId)

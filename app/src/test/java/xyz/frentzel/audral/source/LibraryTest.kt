@@ -2,7 +2,10 @@ package xyz.frentzel.audral.source
 
 import android.provider.DocumentsContract
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -136,6 +139,25 @@ class LibraryTest {
     fun `a name that begins with an ellipsis isn't hidden`() = runBlocking {
         server.pages[""] = """<a href="...And%20Justice%20for%20All/">x</a><a href=".Trash/">x</a><a href="...Baby.mp3">x</a>"""
         assertEquals(listOf("...And Justice for All", "...Baby.mp3"), library.list(Location(id, "")).map { it.name })
+    }
+
+    @Test
+    fun `with a server goes what was fetched of its waiting downloads, and nothing else`() = runBlocking {
+        val music = musicFolder("Music")
+        val done = music.with("Home/b.flac", bytes)
+        server.files["a.flac"] = TestServer.File(bytes)
+        server.cutAfter = 50_000
+        val runner = DownloadRunner(database.downloads, library::http, library::folderOf, retryPauseMs = 60_000)
+        val manager = DownloadManager(context, library, database.downloads, prefs, runner)
+        database.downloads.enqueue(listOf(at to entry))
+        val running = launch(Dispatchers.Default) { runner.run { manager.store()!! } }
+        waitFor("a part") { File(music, "Home").list()!!.any { it.endsWith(".part") } && server.requests.isNotEmpty() && runner.progress.value.values.any { it > 0 } }
+        running.cancelAndJoin()
+        assertTrue(File(music, "Home").list()!!.any { it.endsWith(".part") })
+        manager.removeSource(database.sources.get(id)!!)
+        assertEquals(listOf("b.flac"), File(music, "Home").list()!!.toList())
+        assertTrue(done.exists())
+        assertNull(database.sources.get(id))
     }
 
     @Test

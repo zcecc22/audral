@@ -29,6 +29,9 @@ class HttpsServer(private val files: Map<String, ByteArray>) : Closeable {
     /** Files whose first answer breaks off half way. */
     val cutOnce: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    /** What to answer instead, by path: a status such as "500 Error". */
+    val statuses = ConcurrentHashMap<String, String>()
+
     /** Called half way through each file: block here to hold it. */
     @Volatile var halfWay: (path: String) -> Unit = {}
 
@@ -80,6 +83,7 @@ class HttpsServer(private val files: Map<String, ByteArray>) : Closeable {
         fun head(status: String, vararg headers: String) =
             out.write((listOf("HTTP/1.1 $status", "Connection: close", *headers).joinToString("\r\n") + "\r\n\r\n").toByteArray())
 
+        statuses[path]?.let { return head(it, "Content-Length: 0") }
         if (path.isEmpty() || path.endsWith("/")) {
             val page = page(path).toByteArray()
             head("200 OK", "Content-Type: text/html; charset=utf-8", "Content-Length: ${page.size}")

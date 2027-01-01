@@ -53,7 +53,7 @@ fun SettingsScreen(container: AppContainer, open: (Screen) -> Unit, back: () -> 
         sources, musicFolders(sources, default).firstOrNull(), open, back,
         addFolder = { addFolder(null) },
         downloadTo = { container.prefs.setDefaultFolder(it.root) },
-        remove = { container.scope.launch { container.library.remove(it) } },
+        remove = { container.scope.launch { container.downloads.removeSource(it) } },
     )
 }
 

@@ -5,6 +5,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.MalformedURLException
+import java.net.ProtocolException
 import java.net.URL
 import java.security.cert.CertificateException
 import java.util.Base64
@@ -62,7 +63,7 @@ class Http(val base: URL, private val login: Login?) {
             val connection = connect(url, offset, ifRange)
             var kept = false
             try {
-                val code = connection.responseCode
+                val code = connection.status()
                 when {
                     code in REDIRECTS -> {
                         val target = connection.getHeaderField("Location")?.let { resolve(url, it) }
@@ -140,6 +141,21 @@ class Http(val base: URL, private val login: Login?) {
         val CONTENT_RANGE = Regex("""^bytes (\d+)-\d+/(\d+|\*)$""")
     }
 }
+
+/**
+ * The answer's code. Android takes a 407 for a proxy's and, without a proxy, fails over it: with a
+ * NullPointerException, seen on Android 15, or a ProtocolException. The rest of such an answer can't be read.
+ */
+@Throws(IOException::class)
+internal fun HttpURLConnection.status(): Int = try {
+    responseCode
+} catch (_: NullPointerException) {
+    PROXY_LOGIN
+} catch (e: ProtocolException) {
+    if ("$PROXY_LOGIN" in e.message.orEmpty()) PROXY_LOGIN else throw e
+}
+
+private const val PROXY_LOGIN = 407
 
 /**
  * The address a user typed as a server's root, or null if it isn't one. HTTPS only: the password is

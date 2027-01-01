@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -25,6 +26,7 @@ import xyz.frentzel.audral.core.prefs.Prefs
 import xyz.frentzel.audral.source.Entry
 import xyz.frentzel.audral.source.Library
 import xyz.frentzel.audral.source.Location
+import xyz.frentzel.audral.source.Source
 import xyz.frentzel.audral.source.isAudio
 import xyz.frentzel.audral.source.isCover
 
@@ -145,6 +147,12 @@ class DownloadManager(
                 }
             }
         }
+    }
+
+    /** Removes [source], and what was fetched of its downloads that aren't done: later nobody would know where that is. */
+    suspend fun removeSource(source: Source) {
+        remove(rows.observeAll().first().filter { it.location.sourceId == source.id && it.state != DownloadState.DONE })
+        library.remove(source)
     }
 
     /** Takes the done ones, or the one with [id], off the list. Their files stay. */
